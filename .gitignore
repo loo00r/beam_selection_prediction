@@ -1,0 +1,63 @@
+# DeepMIMO datasets & generated data
+deepmimo_scenarios/
+data/
+datasets/
+*.mat
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.h5
+*.hdf5
+*.npz
+*.npy
+*.parquet
+
+# Cloned upstream reference repositories
+external/
+
+# Model checkpoints, weights & serialized artifacts
+checkpoints/
+weights/
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+*.onnx
+*.pkl
+*.pickle
+*.joblib
+
+# Experiment logs & caches
+logs/
+runs/
+wandb/
+mlruns/
+.cache/
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
