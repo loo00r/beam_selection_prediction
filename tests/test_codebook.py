@@ -1,4 +1,4 @@
-"""Physics and alignment tests for DeepMIMO v4 loader and DFT codebook."""
+"""Physics and alignment tests for DeepMIMO v4 loader and canonical ULA 32x1 -> 64 DFT codebook."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ from telecom.codebook import beam_angles_deg, build_dft_codebook, compute_beam_g
 from telecom.o1_loader import resolve_txrx_sets
 
 
-def test_ula_64_codebook_unit_norm_and_exact_steering_alignment() -> None:
-    codebook, u_y, u_z = build_dft_codebook(antenna_shape=(64, 1), oversampling=(2, 1))
-    assert codebook.shape == (128, 64)
-    assert len(u_y) == 128 and len(u_z) == 1
+def test_canonical_ula_32_codebook_unit_norm_and_exact_steering_alignment() -> None:
+    codebook, u_y, u_z = build_dft_codebook(antenna_shape=(32, 1), oversampling=(2, 1))
+    assert codebook.shape == (64, 32)
+    assert len(u_y) == 64 and len(u_z) == 1
     assert np.allclose(np.linalg.norm(codebook, axis=1), 1.0, atol=1e-6)
 
-    idx = 90
+    idx = 45
     phi_deg = float(beam_angles_deg(u_y)[idx])
-    sv = dm.steering_vec(np.array([64, 1]), phi=phi_deg, theta=0.0, spacing=0.5).reshape(-1)
+    sv = dm.steering_vec(np.array([32, 1]), phi=phi_deg, theta=0.0, spacing=0.5).reshape(-1)
     gains = np.abs(codebook.conj() @ sv) ** 2
     assert int(np.argmax(gains)) == idx
     assert np.isclose(gains[idx], 1.0, atol=1e-5)
@@ -42,8 +42,8 @@ def test_upa_2d_codebook_exact_steering_alignment() -> None:
 
 def test_physical_bounds_dft_leq_egc_leq_mrt() -> None:
     rng = np.random.default_rng(0)
-    h = (rng.standard_normal((128, 64)) + 1j * rng.standard_normal((128, 64))).astype(np.complex64)
-    codebook, _, _ = build_dft_codebook((64, 1), (2, 1))
+    h = (rng.standard_normal((128, 32)) + 1j * rng.standard_normal((128, 32))).astype(np.complex64)
+    codebook, _, _ = build_dft_codebook((32, 1), (2, 1))
     gains = compute_beam_gains(h, codebook)
     assert np.all(gains.best_gain_db <= gains.egc_gain_db + 1e-4)
     assert np.all(gains.egc_gain_db <= gains.mrt_gain_db + 1e-4)

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 DEFAULT_SCENARIOS_DIR = Path("deepmimo_scenarios")
-DEFAULT_ANTENNA_SHAPE = (64, 1)  # 64-element horizontal ULA along Y (matches O1_28 street geometry)
+DEFAULT_ANTENNA_SHAPE = (32, 1)  # Canonical 32-element horizontal ULA along Y (waveweaver / RL / SAC standard)
 DEFAULT_RX_NAMES = ("RX_1", "RX_2", "RX_3")
 
 

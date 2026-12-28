@@ -31,12 +31,12 @@ def dft_1d_codebook(n_ant: int, n_beams: int) -> np.ndarray:
 
 
 def build_dft_codebook(
-    antenna_shape: tuple[int, int] = (64, 1),
+    antenna_shape: tuple[int, int] = (32, 1),
     oversampling: tuple[int, int] = (2, 1),
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build 1D-ULA or 2D-UPA DFT codebook matching DeepMIMO v4 (Y fast, Z slow).
 
-    Default (64, 1) with oversampling (2, 1) yields 128 narrow horizontal beams (~1.6 deg).
+    Canonical default (32, 1) with oversampling (2, 1) yields 64 narrow horizontal beams.
     """
     n_y, n_z = antenna_shape
     k_y, k_z = n_y * oversampling[0], n_z * oversampling[1]
