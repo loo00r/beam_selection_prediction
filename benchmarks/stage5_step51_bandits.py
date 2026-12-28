@@ -4,11 +4,14 @@ Evaluates strictly online per-user bandits (zero offline training) on the canoni
 TX_3 -> RX_1 tile_split test set (N=4 242, test_core=2 654) across cell_median SNR in
 {inf, 20, 10, 0} dB and pilot budgets K in {8, 12, 16, 26}.
 
+Tracks BOTH final best-arm identification quality (Z1) AND online in-flight cumulative step
+loss (avg_step_loss_db) + mean unique arms probed, exposing the dual-objective trade-off.
+
 Outputs:
-  - results/stage5_step51_bandits.csv      (unified Z1..Z4 metrics table)
-  - results/stage5_step51_latency.csv      (batched vs true single-UE N=1 & L=2 scipy MLE timing)
+  - results/stage5_step51_bandits.csv      (unified Z1..Z4 + online step-loss metrics)
+  - results/stage5_step51_latency.csv      (true single-UE N=1 L=1 VarPro LS & L=2 scipy LS)
   - results/stage5_step51_zones.csv        (spatial breakdown incl. near-BS red wedge)
-  - results/stage5_step51_losses_20db.npz  (per-user 20 dB loss vectors for RX_1 city map & CDF)
+  - results/stage5_step51_losses_20db.npz  (per-user 20 dB loss vectors for RX_1 city map)
 
 Run from repo root:
     .venv/bin/python benchmarks/stage5_step51_bandits.py
@@ -73,14 +76,14 @@ def _benchmark_single_ue_latency(
     noise_var: float,
     pr_dict: tuple[np.ndarray, np.ndarray],
 ) -> pd.DataFrame:
-    """Measure true N=1 online real-time per-user latency (us/UE), incl. L=2 scipy MLE."""
+    """Measure true N=1 online real-time per-user latency (us/UE), incl. L=2 scipy LS."""
     rows = []
     n_l1 = 100
     for k in [8, 12, 16, 26]:
         for name, fn in [
             ("UCB (N=1)", partial(ucb_bandit, codebook=cb, noise_var=noise_var, pilots_k=k)),
             (
-                "PR-ETC L=1 VarPro (N=1)",
+                "PR-ETC L=1 VarPro LS (N=1)",
                 partial(
                     pr_etc_bandit,
                     codebook=cb,
@@ -91,30 +94,31 @@ def _benchmark_single_ue_latency(
                 ),
             ),
             (
-                "PR-Greedy L=1 VarPro (N=1)",
+                "PR-Greedy L=1 VarPro LS (N=1)",
                 partial(
                     pr_greedy_bandit,
                     codebook=cb,
                     noise_var=noise_var,
                     pilots_k=k,
                     loss="power",
+                    allow_repeat=True,
                     pr_dict=pr_dict,
                 ),
             ),
             (
-                "PR-Greedy amp L=1 VarPro (N=1)",
+                "PR-Greedy BAI L=1 VarPro LS (N=1)",
                 partial(
                     pr_greedy_bandit,
                     codebook=cb,
                     noise_var=noise_var,
                     pilots_k=k,
                     loss="amplitude",
+                    allow_repeat=False,
                     pr_dict=pr_dict,
                 ),
             ),
         ]:
             rng = np.random.default_rng(SEED)
-            # Warmup
             _ = fn(h_test[0:1], rng=rng)
             t0 = time.perf_counter_ns()
             for i in range(n_l1):
@@ -122,7 +126,7 @@ def _benchmark_single_ue_latency(
             us = (time.perf_counter_ns() - t0) / n_l1 / 1e3
             rows.append({"method": name, "pilots_k": k, "n_eval": n_l1, "single_ue_us": round(us, 2)})
 
-    # L=2 scipy nonlinear least-squares MLE ablation (proves per-step nonlinear MLE bottleneck)
+    # L=2 scipy nonlinear least-squares ablation (starts at 5 initial probes for 5 parameters)
     for k in [12, 26]:
         n_etc2 = 40
         rng = np.random.default_rng(SEED)
@@ -134,7 +138,7 @@ def _benchmark_single_ue_latency(
         us_etc2 = (time.perf_counter_ns() - t0) / n_etc2 / 1e3
         rows.append(
             {
-                "method": "PR-ETC L=2 scipy MLE (N=1)",
+                "method": "PR-ETC L=2 scipy LS (N=1)",
                 "pilots_k": k,
                 "n_eval": n_etc2,
                 "single_ue_us": round(us_etc2, 2),
@@ -145,11 +149,11 @@ def _benchmark_single_ue_latency(
         rng = np.random.default_rng(SEED)
         t0 = time.perf_counter_ns()
         for i in range(n_gr2):
-            arms_list = list(_sample_distinct_arms(1, len(cb), 2, rng)[0])
+            arms_list = list(_sample_distinct_arms(1, len(cb), 5, rng)[0])
             obs_list = list(
                 _pull_arms(h_test[i : i + 1], cb, np.array(arms_list)[None, :], noise_var, rng)[0]
             )
-            for _ in range(2, k):
+            for _ in range(5, k):
                 pred = fit_pr_l2_single(
                     np.asarray(arms_list, dtype=np.int64),
                     np.asarray(obs_list, dtype=np.float64),
@@ -171,7 +175,7 @@ def _benchmark_single_ue_latency(
         us_gr2 = (time.perf_counter_ns() - t0) / n_gr2 / 1e3
         rows.append(
             {
-                "method": "PR-Greedy L=2 scipy MLE (N=1)",
+                "method": "PR-Greedy L=2 scipy LS (N=1)",
                 "pilots_k": k,
                 "n_eval": n_gr2,
                 "single_ue_us": round(us_gr2, 2),
@@ -194,6 +198,7 @@ def main() -> None:
     pos_test = data.pos[data.test_mask]
     core_mask = data.test_core_mask[data.test_mask]
     ideal_test = gain_test.max(axis=1)
+    user_rows = np.arange(len(h_test))
 
     rows = []
     zone_rows = []
@@ -217,6 +222,7 @@ def main() -> None:
                         noise_var=nv,
                         pilots_k=k,
                         loss="power",
+                        replace=False,
                         pr_dict=pr_dict,
                     ),
                 ),
@@ -229,6 +235,7 @@ def main() -> None:
                         noise_var=nv,
                         pilots_k=k,
                         loss="power",
+                        allow_repeat=True,
                         pr_dict=pr_dict,
                     ),
                 ),
@@ -241,6 +248,20 @@ def main() -> None:
                         noise_var=nv,
                         pilots_k=k,
                         loss="amplitude",
+                        allow_repeat=True,
+                        pr_dict=pr_dict,
+                    ),
+                ),
+                (
+                    f"PR-Greedy BAI amp (K={k})",
+                    partial(
+                        pr_greedy_bandit,
+                        h=h_test,
+                        codebook=cb,
+                        noise_var=nv,
+                        pilots_k=k,
+                        loss="amplitude",
+                        allow_repeat=False,
                         pr_dict=pr_dict,
                     ),
                 ),
@@ -263,14 +284,26 @@ def main() -> None:
                     n_repeats=5,
                     tag=snr_tag,
                 )
+
+                # Compute online cumulative step loss and mean unique arms via identical seed
+                hist_pred = fn(rng=np.random.default_rng(SEED), return_history=True)
+                arms_h = hist_pred["arms"]
+                step_losses = ideal_test[:, None] - gain_test[user_rows[:, None], arms_h]
+                row["avg_step_loss_db"] = float(np.mean(step_losses))
+                row["mean_unique_arms"] = float(np.mean([len(set(a)) for a in arms_h]))
                 rows.append(row)
 
-                # Spatial breakdown at 20 dB and 10 dB (and save 20 dB per-user losses)
                 if snr_tag in {"SNR=20dB", "SNR=10dB"}:
-                    pred = call()
-                    loss_u = ideal_test - gain_test[np.arange(len(h_test)), pred["chosen"]]
+                    loss_u = ideal_test - gain_test[user_rows, hist_pred["chosen"]]
                     if snr_tag == "SNR=20dB" and k in {12, 26}:
-                        key = name.lower().replace(" ", "_").replace("(", "").replace(")", "").replace("=", "").replace("-", "_")
+                        key = (
+                            name.lower()
+                            .replace(" ", "_")
+                            .replace("(", "")
+                            .replace(")", "")
+                            .replace("=", "")
+                            .replace("-", "_")
+                        )
                         losses_20db[key] = loss_u.astype(np.float32)
                     for z_lbl, z_mask in _zone_masks(pos_test):
                         lz = loss_u[z_mask]
@@ -286,28 +319,31 @@ def main() -> None:
                             }
                         )
 
-        # Diagnostic UCB beyond codebook size (K=128 = 2*B) to show true UCB1 exploitation regime
+        # Diagnostic UCB beyond codebook size (K=128 = 2*B) to show true exploitation regime
         if snr_tag != "SNR=inf":
-            ucb128_call = _make_seeded_call(
-                partial(ucb_bandit, h=h_test, codebook=cb, noise_var=nv, pilots_k=128)
+            ucb128_fn = partial(ucb_bandit, h=h_test, codebook=cb, noise_var=nv, pilots_k=128)
+            row128 = evaluate_model(
+                name="UCB (K=128, diag 2B)",
+                paradigm="Class-C (Bandit)",
+                predict_fn=_make_seeded_call(ucb128_fn),
+                gain_db=gain_test,
+                best=best_test,
+                pilots_k=128.0,
+                core_mask=core_mask,
+                device="cpu",
+                n_params=0,
+                train_time_s=0.0,
+                n_warmup=1,
+                n_repeats=3,
+                tag=snr_tag,
             )
-            rows.append(
-                evaluate_model(
-                    name="UCB (K=128, diag 2B)",
-                    paradigm="Class-C (Bandit)",
-                    predict_fn=ucb128_call,
-                    gain_db=gain_test,
-                    best=best_test,
-                    pilots_k=128.0,
-                    core_mask=core_mask,
-                    device="cpu",
-                    n_params=0,
-                    train_time_s=0.0,
-                    n_warmup=1,
-                    n_repeats=3,
-                    tag=snr_tag,
-                )
+            hist128 = ucb128_fn(rng=np.random.default_rng(SEED), return_history=True)
+            arms128 = hist128["arms"]
+            row128["avg_step_loss_db"] = float(
+                np.mean(ideal_test[:, None] - gain_test[user_rows[:, None], arms128])
             )
+            row128["mean_unique_arms"] = 64.0
+            rows.append(row128)
 
     df_main = pd.DataFrame(rows)
     df_zones = pd.DataFrame(zone_rows)
@@ -319,26 +355,20 @@ def main() -> None:
     df_lat.to_csv(RES / "stage5_step51_latency.csv", index=False)
     np.savez_compressed(RES / "stage5_step51_losses_20db.npz", **losses_20db)
 
-    print("=== Stage 5 Step 5.1: Main Online Bandits Table (test N=4242, core N=2654) ===")
+    print("=== Stage 5 Step 5.1 (Updated): Main Online Bandits Table ===")
     cols = [
         "condition",
         "model",
         "pilots_k",
-        "top1_acc",
         "within_1db",
         "mean_loss_db",
-        "core_within_1db",
+        "avg_step_loss_db",
+        "mean_unique_arms",
         "latency_us_per_user",
     ]
-    print(df_main[cols].to_string(index=False))
+    print(df_main[cols].round(3).to_string(index=False))
 
-    print("\n=== Red Wedge (480<=y<=510, N=840) vs FarN (y>700) at SNR=20dB and 10dB ===")
-    piv = df_zones[df_zones["zone"].isin(["All test", "Wedge (480-510)", "FarN (>700)"])].pivot(
-        index=["condition", "model"], columns="zone", values=["within_1db", "mean_loss_db"]
-    )
-    print(piv.round(3).to_string())
-
-    print("\n=== Real Single-UE (N=1) Online Latency Audit (SNR=20dB, CPU) ===")
+    print("\n=== Single-UE (N=1) Online Latency Audit (SNR=20dB, CPU) ===")
     print(df_lat.to_string(index=False))
 
 

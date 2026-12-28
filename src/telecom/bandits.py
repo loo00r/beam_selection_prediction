@@ -1,8 +1,14 @@
 """Class C (Step 5.1): Online UCB and Physics-Informed Phase-Retrieval Bandits.
 
-Implements UCB1 and the sparse-multipath Phase Retrieval Bandits (PR-ETC, PR-Greedy)
-following Qin, Duong, Li & Zhang (arXiv:2510.18299v1) on the canonical ULA DFT codebook.
-All methods are strictly online per-user with zero offline training data.
+Implements:
+- Scale-normalized UCB heuristic over all B codebook arms (for K <= B, visits K distinct
+  arms; for K > B, adapts empirical means by running max reward — note: dividing by random
+  running max does not preserve classical bounded-reward UCB1 theoretical guarantees).
+- Physics-informed Phase Retrieval Bandits (PR-ETC, PR-Greedy) inspired by Qin, Duong, Li &
+  Zhang (arXiv:2510.18299v1), using L=1 Variable-Projection least squares (surrogate LS in
+  linear power or amplitude domain) on our physical baseband complex-AWGN channel |w^H h + n|^2.
+  Note: arXiv:2510.18299v1 models RSS in dBm with additive Gaussian noise, whereas our unified
+  benchmark uses complex baseband AWGN (exact likelihood is non-central chi-square / Rice).
 """
 
 from __future__ import annotations
@@ -15,10 +21,22 @@ EPS = 1e-30
 
 def _top3_from_scores(
     scores: np.ndarray, indices: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return (top1, top3) beam indices from a (N, B_sub) score matrix."""
-    k = min(3, scores.shape[1])
-    top_pos = np.argpartition(scores, -k, axis=1)[:, -k:]
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Return (top1, top3) beam indices; top3 is None when fewer than 3 candidates exist."""
+    n_cand = scores.shape[1]
+    if n_cand < 3:
+        best_pos = np.argmax(scores, axis=1)
+        if indices is not None:
+            chosen = (
+                indices[best_pos]
+                if indices.ndim == 1
+                else indices[np.arange(len(scores)), best_pos]
+            )
+        else:
+            chosen = best_pos
+        return chosen.astype(np.int64), None
+
+    top_pos = np.argpartition(scores, -3, axis=1)[:, -3:]
     rows = np.arange(len(scores))
     order = np.argsort(-scores[rows[:, None], top_pos], axis=1)
     top_sorted = top_pos[rows[:, None], order]
@@ -38,7 +56,7 @@ def _pull_arms(
     noise_var: float,
     rng: np.random.Generator,
 ) -> np.ndarray:
-    """Measure noisy RSSI |w_{a}^H h + n|^2 for per-user arm indices (N,) or (N, K)."""
+    """Measure noisy RSSI |w_{a}^H h + n|^2 with n ~ CN(0, noise_var) (non-central chi2_2)."""
     w = codebook[arms]  # (N, M) or (N, K, M)
     if arms.ndim == 1:
         y = np.sum(h * w.conj(), axis=1)
@@ -62,6 +80,27 @@ def _sample_distinct_arms(
     if k >= n_beams:
         return np.argsort(scores, axis=1).astype(np.int64)
     return np.argpartition(scores, k, axis=1)[:, :k].astype(np.int64)
+
+
+def _sample_exploration_arms(
+    n_users: int, n_beams: int, k: int, rng: np.random.Generator, *, replace: bool = False
+) -> np.ndarray:
+    """Sample K exploration arms per user with a continuous policy across K = B -> B + 1.
+
+    - replace=False: performs full shuffled sweeps of all B arms (k // B times) plus (k % B)
+      distinct random arms, avoiding any abrupt unique-beam drop at K = B + 1.
+    - replace=True : i.i.d. uniform random sampling with replacement (as in arXiv:2510.18299v1).
+    """
+    if replace:
+        return rng.integers(0, n_beams, size=(n_users, k), dtype=np.int64)
+    if k <= n_beams:
+        return _sample_distinct_arms(n_users, n_beams, k, rng)
+    full_sweeps = k // n_beams
+    rem = k % n_beams
+    chunks = [_sample_distinct_arms(n_users, n_beams, n_beams, rng) for _ in range(full_sweeps)]
+    if rem > 0:
+        chunks.append(_sample_distinct_arms(n_users, n_beams, rem, rng))
+    return np.concatenate(chunks, axis=1)
 
 
 def build_pr_dictionary(codebook: np.ndarray, n_grid: int = 512) -> tuple[np.ndarray, np.ndarray]:
@@ -88,11 +127,14 @@ def ucb_bandit(
     *,
     c: float = float(np.sqrt(2.0)),
     rng: np.random.Generator | None = None,
+    return_history: bool = False,
 ) -> dict[str, np.ndarray]:
-    """Standard unstructured UCB1 bandit over all B codebook arms (scale-invariant rewards).
+    """Unstructured running-max-normalized UCB heuristic over all B codebook arms.
 
-    For K <= B, visits K distinct random arms once each (unstructured UCB initialization phase).
-    For K > B, continues with scale-normalized UCB1 index mu_a / max_r + c * sqrt(ln(t) / N_a).
+    For K <= B, visits K distinct random arms once each (unstructured initialization phase).
+    For K > B, selects arms by mu_a / max_r + c * sqrt(ln(t) / N_a). Note: normalizing by the
+    history-dependent max_r handles ~1e-12 RSSI scale but does not preserve classical bounded-
+    reward UCB1 theoretical bounds. Omits 'top3' when pilots_k < 3.
     """
     h_c = np.asarray(h, dtype=np.complex64)
     cb = np.asarray(codebook, dtype=np.complex64)
@@ -107,7 +149,12 @@ def ucb_bandit(
 
     if pilots_k <= n_beams:
         chosen, top3 = _top3_from_scores(init_obs, indices=init_arms)
-        return {"chosen": chosen, "top3": top3}
+        out: dict[str, np.ndarray] = {"chosen": chosen}
+        if top3 is not None:
+            out["top3"] = top3
+        if return_history:
+            out["arms"] = init_arms
+        return out
 
     rows = np.arange(n_users)
     counts = np.zeros((n_users, n_beams), dtype=np.int64)
@@ -115,6 +162,9 @@ def ucb_bandit(
     counts[rows[:, None], init_arms] = 1
     sums[rows[:, None], init_arms] = init_obs
     max_obs = np.max(init_obs, axis=1, keepdims=True)
+    arms_hist = np.empty((n_users, pilots_k), dtype=np.int64) if return_history else None
+    if arms_hist is not None:
+        arms_hist[:, :n_beams] = init_arms
 
     for t in range(n_beams, pilots_k):
         means = np.divide(sums, np.maximum(counts, 1))
@@ -125,10 +175,17 @@ def ucb_bandit(
         counts[rows, a_next] += 1
         sums[rows, a_next] += obs_t
         max_obs = np.maximum(max_obs, obs_t[:, None])
+        if arms_hist is not None:
+            arms_hist[:, t] = a_next
 
     means = np.where(counts > 0, np.divide(sums, np.maximum(counts, 1)), -np.inf)
     chosen, top3 = _top3_from_scores(means)
-    return {"chosen": chosen, "top3": top3}
+    out = {"chosen": chosen}
+    if top3 is not None:
+        out["top3"] = top3
+    if arms_hist is not None:
+        out["arms"] = arms_hist
+    return out
 
 
 def pr_etc_bandit(
@@ -139,13 +196,16 @@ def pr_etc_bandit(
     *,
     n_grid: int = 512,
     loss: str = "power",
+    replace: bool = False,
     rng: np.random.Generator | None = None,
     pr_dict: tuple[np.ndarray, np.ndarray] | None = None,
+    return_history: bool = False,
 ) -> dict[str, np.ndarray]:
-    """Phase Retrieval Explore-Then-Commit (PR-ETC, arXiv:2510.18299v1).
+    """Phase Retrieval Explore-Then-Commit (PR-ETC, adapted from arXiv:2510.18299v1).
 
-    Explores K random codebook arms, solves the exact L=1 Variable-Projection Phase Retrieval
-    MLE once over the fine ULA spatial-frequency grid, and commits to the predicted best beam.
+    Explores K random codebook arms, solves L=1 Variable-Projection least squares (surrogate LS
+    in linear power or amplitude domain) once over the discrete ULA spatial-frequency grid, and
+    commits to the predicted best beam.
     """
     if loss not in {"power", "amplitude"}:
         raise ValueError(f"Unknown loss '{loss}'. Expected 'power' or 'amplitude'.")
@@ -161,10 +221,7 @@ def pr_etc_bandit(
     phi_all = g_pow if loss == "power" else g_amp
     phi_sq_all = np.square(phi_all)
 
-    if pilots_k <= n_beams:
-        arms = _sample_distinct_arms(n_users, n_beams, pilots_k, gen)
-    else:
-        arms = gen.integers(0, n_beams, size=(n_users, pilots_k), dtype=np.int64)
+    arms = _sample_exploration_arms(n_users, n_beams, pilots_k, gen, replace=replace)
     obs = _pull_arms(h_c, cb, arms, noise_var, gen)
     y = obs if loss == "power" else np.sqrt(np.maximum(obs, 0.0))
 
@@ -175,7 +232,12 @@ def pr_etc_bandit(
 
     pred_scores = g_pow[:, best_g].T  # (N, B)
     chosen, top3 = _top3_from_scores(pred_scores)
-    return {"chosen": chosen, "top3": top3}
+    out: dict[str, np.ndarray] = {"chosen": chosen}
+    if top3 is not None:
+        out["top3"] = top3
+    if return_history:
+        out["arms"] = arms
+    return out
 
 
 def pr_greedy_bandit(
@@ -187,14 +249,24 @@ def pr_greedy_bandit(
     init_k: int = 2,
     n_grid: int = 512,
     loss: str = "power",
+    allow_repeat: bool = True,
     rng: np.random.Generator | None = None,
     pr_dict: tuple[np.ndarray, np.ndarray] | None = None,
+    return_history: bool = False,
 ) -> dict[str, np.ndarray]:
-    """Phase Retrieval Greedy (PR-Greedy, arXiv:2510.18299v1).
+    """Phase Retrieval Greedy (PR-Greedy, adapted from arXiv:2510.18299v1).
 
-    Starts with init_k random exploration pilots (minimum 2 for determined L=1 MLE), then at
-    every step t = init_k..K-1 updates the exact Variable-Projection Phase Retrieval MLE from
-    the user's own history and greedily probes argmax_a f_hat_t(a) (re-pulling allowed).
+    Starts with init_k random exploration pilots (minimum 2 for determined L=1 LS), then at
+    every step t = init_k..K-1 updates the L=1 Variable-Projection surrogate LS fit from the
+    user's history and greedily probes the predicted peak beam.
+
+    Parameters
+    ----------
+    allow_repeat : bool
+        - True (default): online cumulative-regret policy (re-pulling allowed; lowers in-flight
+          step regret and averages noise on the winning arm, but can lock early).
+        - False: pure-exploration best-arm-identification (BAI) variant prohibiting duplicate
+          pulls while unprobed beams remain, maximizing final Z1 beam accuracy.
     """
     if loss not in {"power", "amplitude"}:
         raise ValueError(f"Unknown loss '{loss}'. Expected 'power' or 'amplitude'.")
@@ -216,23 +288,46 @@ def pr_greedy_bandit(
     init_obs = _pull_arms(h_c, cb, init_arms, noise_var, gen)
     init_y = init_obs if loss == "power" else np.sqrt(np.maximum(init_obs, 0.0))
 
-    # Exact additive sufficient statistics for Variable-Projection L=1 MLE:
+    # Additive sufficient statistics for L=1 Variable-Projection LS on the discrete grid:
     # num[i, g] = sum_tau y_{i,tau} * phi(a_{i,tau}, g),  den[i, g] = sum_tau phi(a_{i,tau}, g)^2
     num = np.einsum("nk,nkg->ng", init_y, phi_all[init_arms])
     den = np.sum(phi_sq_all[init_arms], axis=1)
 
-    for _ in range(m0, pilots_k):
+    rows = np.arange(n_users)
+    pulled = np.zeros((n_users, n_beams), dtype=bool) if not allow_repeat else None
+    if pulled is not None:
+        pulled[rows[:, None], init_arms] = True
+    arms_hist = np.empty((n_users, pilots_k), dtype=np.int64) if return_history else None
+    if arms_hist is not None:
+        arms_hist[:, :m0] = init_arms
+
+    for t in range(m0, pilots_k):
         best_g = np.argmax(np.divide(np.square(num), np.add(den, EPS)), axis=1)
-        a_next = grid_best_arm[best_g]
+        if pulled is None:
+            a_next = grid_best_arm[best_g]
+        else:
+            cand_scores = g_pow[:, best_g].T
+            has_unpulled = np.logical_not(np.all(pulled, axis=1))
+            mask = np.logical_and(pulled, has_unpulled[:, None])
+            masked = np.where(mask, -1.0, cand_scores)
+            a_next = np.argmax(masked, axis=1)
+            pulled[rows, a_next] = True
         obs_t = _pull_arms(h_c, cb, a_next, noise_var, gen)
         y_t = obs_t if loss == "power" else np.sqrt(np.maximum(obs_t, 0.0))
         num += y_t[:, None] * phi_all[a_next]
         den += phi_sq_all[a_next]
+        if arms_hist is not None:
+            arms_hist[:, t] = a_next
 
     best_g = np.argmax(np.divide(np.square(num), np.add(den, EPS)), axis=1)
     pred_scores = g_pow[:, best_g].T  # (N, B)
     chosen, top3 = _top3_from_scores(pred_scores)
-    return {"chosen": chosen, "top3": top3}
+    out: dict[str, np.ndarray] = {"chosen": chosen}
+    if top3 is not None:
+        out["top3"] = top3
+    if arms_hist is not None:
+        out["arms"] = arms_hist
+    return out
 
 
 def fit_pr_l2_single(
@@ -244,35 +339,44 @@ def fit_pr_l2_single(
     max_nfev: int = 40,
     pr_dict: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
-    """Two-path (L=2) continuous Phase Retrieval MLE for one user via nonlinear least squares.
+    """Two-path (L=2) continuous Phase Retrieval surrogate LS for one user via nonlinear LS.
 
-    Used as a computational and statistical ablation against exact L=1 Variable Projection.
-    Returns predicted gain profile (B,) across all codebook beams.
+    Fits 5 continuous parameters (u1, |b1|, u2, Re(b2), Im(b2)) after fixing global phase;
+    requires at least 5 observations. Used as a computational/statistical ablation against L=1.
     """
+    arms_arr = np.asarray(arms, dtype=np.int64)
+    obs_arr = np.asarray(obs, dtype=np.float64)
+    if len(arms_arr) < 5 or len(obs_arr) != len(arms_arr):
+        raise ValueError(
+            f"L=2 fit has 5 continuous parameters and requires >= 5 matched observations; "
+            f"got len(arms)={len(arms_arr)}, len(obs)={len(obs_arr)}."
+        )
+
     cb = np.asarray(codebook, dtype=np.complex128)
     n_ant = cb.shape[1]
     n_idx = np.arange(n_ant, dtype=np.float64)
-    u_grid = -1.0 + (2.0 * np.arange(n_grid, dtype=np.float64) + 1.0) / float(n_grid)
     _, g_pow = pr_dict if pr_dict is not None else build_pr_dictionary(codebook, n_grid=n_grid)
+    grid_size = int(g_pow.shape[1])
+    u_grid = -1.0 + (2.0 * np.arange(grid_size, dtype=np.float64) + 1.0) / float(grid_size)
 
-    phi = g_pow[arms]
+    phi = g_pow[arms_arr]
     den = np.add(np.sum(np.square(phi), axis=0), EPS)
-    num1 = obs @ phi
+    num1 = obs_arr @ phi
     g1 = int(np.argmax(np.divide(np.square(num1), den)))
     alpha1 = max(float(num1[g1] / den[g1]), EPS)
 
-    res1 = np.maximum(obs - alpha1 * phi[:, g1], 0.0)
+    res1 = np.maximum(obs_arr - alpha1 * phi[:, g1], 0.0)
     num2 = res1 @ phi
     g2 = int(np.argmax(np.divide(np.square(num2), den)))
     alpha2 = max(float(num2[g2] / den[g2]), 0.0)
 
-    scale = max(float(np.max(obs)), EPS)
-    y_norm = obs / scale
+    scale = max(float(np.max(obs_arr)), EPS)
+    y_norm = obs_arr / scale
     b1_0 = min(float(np.sqrt(alpha1 / scale)), 49.0)
     b2_0 = min(float(0.5 * np.sqrt(alpha2 / scale)), 49.0)
 
     w_all = cb.conj()
-    w_sub = w_all[arms]
+    w_sub = w_all[arms_arr]
 
     def _resp(w_mat: np.ndarray, u: float) -> np.ndarray:
         return w_mat @ (np.exp(1j * np.pi * n_idx * u) / np.sqrt(n_ant))

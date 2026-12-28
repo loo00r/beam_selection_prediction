@@ -30,14 +30,14 @@ def plot_step51_curves(
     df_b: pd.DataFrame, df_z: pd.DataFrame, df_lat: pd.DataFrame, save_path: Path
 ) -> None:
     """Three-panel summary: K-scaling at 20/10 dB, Red Wedge vs FarN, and N=1 latency ladder."""
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16.5, 4.9))
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16.8, 5.0))
 
     # Panel 1: Within <= 1 dB vs Pilot Budget K at SNR=20 dB (solid) and SNR=10 dB (dashed)
     specs = [
         ("UCB", "UCB (unstructured)", "#6b7280", "o"),
-        ("PR-ETC", "PR-ETC (power)", "#2563eb", "s"),
-        ("PR-Greedy", "PR-Greedy (power)", "#d97706", "^"),
-        ("PR-Greedy amp", "PR-Greedy (amp)", "#16a34a", "D"),
+        ("PR-ETC", "PR-ETC (power LS)", "#2563eb", "s"),
+        ("PR-Greedy amp", "PR-Greedy online (amp)", "#d97706", "^"),
+        ("PR-Greedy BAI amp", "PR-Greedy BAI (no-rep)", "#16a34a", "D"),
     ]
     for prefix, lbl, col, mk in specs:
         y20 = [
@@ -56,9 +56,9 @@ def plot_step51_curves(
     ax1.set_xticks(K_LIST, [str(k) for k in K_LIST])
     ax1.set_xlabel("Pilot budget K per user (dashed = 10 dB)")
     ax1.set_ylabel("Users within <= 1 dB of ideal DFT-64 (%)")
-    ax1.set_ylim(0, 100)
+    ax1.set_ylim(0, 102)
     ax1.grid(True, alpha=0.3)
-    ax1.legend(fontsize=7.3, loc="upper left")
+    ax1.legend(fontsize=7.2, loc="upper left")
     ax1.set_title("Online Bandits vs Pilot Budget K (Zero Training)", fontsize=10.2)
 
     # Panel 2: Red Wedge (480-510) vs Far Canyon (>700) at SNR=20 dB
@@ -69,9 +69,10 @@ def plot_step51_curves(
     bars = [
         ("UCB\nK=12", _zval("UCB (K=12)", "Wedge (480-510)"), _zval("UCB (K=12)", "FarN (>700)")),
         ("PR-ETC\nK=12", _zval("PR-ETC (K=12)", "Wedge (480-510)"), _zval("PR-ETC (K=12)", "FarN (>700)")),
-        ("PR-Gr*\nK=12", _zval("PR-Greedy amp (K=12)", "Wedge (480-510)"), _zval("PR-Greedy amp (K=12)", "FarN (>700)")),
-        ("PR-ETC\nK=26", _zval("PR-ETC (K=26)", "Wedge (480-510)"), _zval("PR-ETC (K=26)", "FarN (>700)")),
-        ("PR-Gr*\nK=26", _zval("PR-Greedy amp (K=26)", "Wedge (480-510)"), _zval("PR-Greedy amp (K=26)", "FarN (>700)")),
+        ("PR-Gr\nK=12", _zval("PR-Greedy amp (K=12)", "Wedge (480-510)"), _zval("PR-Greedy amp (K=12)", "FarN (>700)")),
+        ("PR-BAI\nK=12", _zval("PR-Greedy BAI amp (K=12)", "Wedge (480-510)"), _zval("PR-Greedy BAI amp (K=12)", "FarN (>700)")),
+        ("PR-Gr\nK=26", _zval("PR-Greedy amp (K=26)", "Wedge (480-510)"), _zval("PR-Greedy amp (K=26)", "FarN (>700)")),
+        ("PR-BAI\nK=26", _zval("PR-Greedy BAI amp (K=26)", "Wedge (480-510)"), _zval("PR-Greedy BAI amp (K=26)", "FarN (>700)")),
         ("DLGF\nK=12", 34.2, 94.6),
         ("CRS\nK=26", 52.0, 81.9),
         ("DLCB\nK=12", 95.5, 91.6),
@@ -80,14 +81,14 @@ def plot_step51_curves(
     w = 0.36
     ax2.bar(x - w / 2, [b[1] for b in bars], w, color="#dc2626", alpha=0.85, label="Red Wedge (480-510)")
     ax2.bar(x + w / 2, [b[2] for b in bars], w, color="#2563eb", alpha=0.80, label="Far Canyon (>700)")
-    ax2.axvline(4.5, color="#374151", ls="--", lw=1.0, alpha=0.7)
-    ax2.set_xticks(x, [b[0] for b in bars], fontsize=8.0)
-    ax2.set_xlabel("*PR-Gr* = PR-Greedy (amp); right of dashed = offline trained/cal", fontsize=7.8)
+    ax2.axvline(5.5, color="#374151", ls="--", lw=1.0, alpha=0.7)
+    ax2.set_xticks(x, [b[0] for b in bars], fontsize=7.6)
+    ax2.set_xlabel("Left of dashed = zero offline training | Right = offline trained/cal", fontsize=7.6)
     ax2.set_ylabel("Within <= 1 dB at SNR = 20 dB (%)")
-    ax2.set_ylim(0, 108)
+    ax2.set_ylim(0, 110)
     ax2.grid(True, axis="y", alpha=0.3)
-    ax2.legend(fontsize=7.8, loc="upper left")
-    ax2.set_title("Spatial Contrast @20 dB: Online (left) vs Offline (right)", fontsize=10.2)
+    ax2.legend(fontsize=7.6, loc="upper left")
+    ax2.set_title("Spatial Contrast @20 dB: Online vs Offline", fontsize=10.2)
 
     # Panel 3: Real Single-UE (N=1) Compute Latency Ladder (log10 us/UE)
     def _lat(method: str, k: int) -> float:
@@ -98,13 +99,13 @@ def plot_step51_curves(
         ("DLCB K=12 (CUDA, batch)", 0.061, "#2563eb"),
         ("Greedy CRS K=26 (CPU)", 1.45, "#d97706"),
         ("UCB K=26 (N=1 CPU)", _lat("UCB (N=1)", 26), "#6b7280"),
-        ("PR-ETC L=1 K=12 (N=1)", _lat("PR-ETC L=1 VarPro (N=1)", 12), "#0284c7"),
-        ("PR-ETC L=1 K=26 (N=1)", _lat("PR-ETC L=1 VarPro (N=1)", 26), "#0284c7"),
-        ("PR-Greedy L=1 K=12 (N=1)", _lat("PR-Greedy L=1 VarPro (N=1)", 12), "#16a34a"),
-        ("PR-Greedy L=1 K=26 (N=1)", _lat("PR-Greedy L=1 VarPro (N=1)", 26), "#16a34a"),
-        ("PR-ETC L=2 scipy K=26", _lat("PR-ETC L=2 scipy MLE (N=1)", 26), "#9333ea"),
-        ("PR-Greedy L=2 scipy K=12", _lat("PR-Greedy L=2 scipy MLE (N=1)", 12), "#dc2626"),
-        ("PR-Greedy L=2 scipy K=26", _lat("PR-Greedy L=2 scipy MLE (N=1)", 26), "#991b1b"),
+        ("PR-ETC L=1 LS K=12", _lat("PR-ETC L=1 VarPro LS (N=1)", 12), "#0284c7"),
+        ("PR-ETC L=1 LS K=26", _lat("PR-ETC L=1 VarPro LS (N=1)", 26), "#0284c7"),
+        ("PR-Greedy L=1 LS K=12", _lat("PR-Greedy L=1 VarPro LS (N=1)", 12), "#16a34a"),
+        ("PR-Greedy L=1 LS K=26", _lat("PR-Greedy L=1 VarPro LS (N=1)", 26), "#16a34a"),
+        ("PR-ETC L=2 scipy K=26", _lat("PR-ETC L=2 scipy LS (N=1)", 26), "#9333ea"),
+        ("PR-Greedy L=2 scipy K=12", _lat("PR-Greedy L=2 scipy LS (N=1)", 12), "#dc2626"),
+        ("PR-Greedy L=2 scipy K=26", _lat("PR-Greedy L=2 scipy LS (N=1)", 26), "#991b1b"),
     ]
     y_pos = np.arange(len(lat_items))
     vals = [it[1] for it in lat_items]
@@ -120,7 +121,7 @@ def plot_step51_curves(
     ax3.set_xlabel("Compute latency per user (us, log scale)")
     ax3.grid(True, axis="x", alpha=0.3)
     ax3.legend(fontsize=7.6, loc="upper right")
-    ax3.set_title("Real Per-User Compute Cost (MLE Bottleneck)", fontsize=10.2)
+    ax3.set_title("Real Per-User Compute Cost (Surrogate LS Bottleneck)", fontsize=10.0)
 
     fig.tight_layout()
     fig.savefig(save_path, dpi=150)
@@ -128,7 +129,7 @@ def plot_step51_curves(
 
 
 def plot_step51_rx1_map(save_path: Path) -> None:
-    """Two side-by-side native DeepMIMO O1_28 city maps at SNR=20 dB: UCB vs PR-Greedy (K=26)."""
+    """Two side-by-side native DeepMIMO O1_28 city maps at SNR=20 dB: UCB vs PR-Greedy BAI (K=26)."""
     import deepmimo as dm
 
     dm.config("scenarios_folder", str((ROOT / "deepmimo_scenarios").resolve()))
@@ -143,13 +144,13 @@ def plot_step51_rx1_map(save_path: Path) -> None:
     panels = [
         (
             axes[0],
-            losses["ucb_k26"],
-            "UCB (K=26, SNR=20 dB, zero training)\nall 44.7% | wedge 47.4% | farN 41.9%",
+            losses["pr_greedy_amp_k26"],
+            "PR-Greedy online (K=26, SNR=20 dB, allow_repeat=True)\nall 74.9% | wedge 92.7% | avg step 12.9 dB",
         ),
         (
             axes[1],
-            losses["pr_greedy_amp_k26"],
-            "PR-Greedy amp (K=26, SNR=20 dB, zero training)\nall 74.9% | wedge 92.7% | farN 66.4%",
+            losses["pr_greedy_bai_amp_k26"],
+            "PR-Greedy BAI (K=26, SNR=20 dB, allow_repeat=False)\nall 84.0% | wedge 99.3% | avg step 22.7 dB",
         ),
     ]
     for ax, lv, title in panels:
