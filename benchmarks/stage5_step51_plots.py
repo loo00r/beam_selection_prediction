@@ -19,6 +19,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "axes.titleweight": "bold",
+        "figure.titleweight": "bold",
+        "axes.edgecolor": "#333333",
+        "axes.linewidth": 0.9,
+        "grid.linestyle": "--",
+        "grid.alpha": 0.28,
+    }
+)
+
 from telecom import load_benchmark_data
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,7 +122,7 @@ def plot_step51_curves(
     y_pos = np.arange(len(lat_items))
     vals = [it[1] for it in lat_items]
     ax3.barh(y_pos, vals, color=[it[2] for it in lat_items], alpha=0.88)
-    ax3.axvline(125.0, color="#111827", ls="--", lw=1.2, label="5G NR FR2 slot (125 us)")
+    ax3.axvline(125.0, color="#111827", ls="--", lw=1.2, label="125-us reference: one mu=3 slot")
     ax3.set_xscale("log")
     ax3.set_xlim(0.03, 3.5e6)
     ax3.set_yticks(y_pos, [it[0] for it in lat_items], fontsize=7.6)
@@ -121,7 +133,7 @@ def plot_step51_curves(
     ax3.set_xlabel("Compute latency per user (us, log scale)")
     ax3.grid(True, axis="x", alpha=0.3)
     ax3.legend(fontsize=7.6, loc="upper right")
-    ax3.set_title("Real Per-User Compute Cost (Surrogate LS Bottleneck)", fontsize=10.0)
+    ax3.set_title("Measured Per-UE Runtime (N=1 CPU vs. Batch)", fontsize=10.0)
 
     fig.tight_layout()
     fig.savefig(save_path, dpi=150)

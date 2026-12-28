@@ -20,6 +20,18 @@ import numpy as np
 import pandas as pd
 import torch
 
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "axes.titleweight": "bold",
+        "figure.titleweight": "bold",
+        "axes.edgecolor": "#333333",
+        "axes.linewidth": 0.9,
+        "grid.linestyle": "--",
+        "grid.alpha": 0.28,
+    }
+)
+
 from telecom import load_benchmark_data
 from telecom.dlgf_models import fit_dlcb, fit_dlgf, predict_dlcb_cuda, predict_dlgf_cuda
 from telecom.pilots import cell_median_noise_var
@@ -188,7 +200,7 @@ def plot_dlcb_vs_dlgf_map(save_path: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12.5, 9.0))
     for ax, lv, title in [
         (axes[0], loss_cb, "DLCB (K=12, SNR=20 dB)\nwedge 95.5% | far canyon 91.6%"),
-        (axes[1], loss_gf, "DLGF (K=12, SNR=20 dB)\nblue = beats DFT-64 | wedge 34.2%"),
+        (axes[1], loss_gf, "DLGF (K=12, SNR=20 dB)\nblue = gain > ideal DFT-64 (+0.25 dB) | near-BS 34.2%"),
     ]:
         scene.plot(proj_3d=False, title=False, ax=ax)
         ax.scatter(pos_seen[:, 0], pos_seen[:, 1], c="#d1d5db", s=3, alpha=0.5, label="train/cal")
@@ -201,7 +213,7 @@ def plot_dlcb_vs_dlgf_map(save_path: Path) -> None:
         if np.any(beats):
             ax.scatter(
                 pos_te[beats, 0], pos_te[beats, 1], c="#2563eb", s=6, zorder=4,
-                label="beats DFT-64 (>0.25 dB)",
+                label="gain > ideal DFT-64 (+0.25 dB)",
             )
         ax.set_xlim(110, 410)
         ax.set_ylim(280, 865)

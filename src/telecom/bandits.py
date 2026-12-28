@@ -154,6 +154,7 @@ def ucb_bandit(
             out["top3"] = top3
         if return_history:
             out["arms"] = init_arms
+            out["obs"] = init_obs
         return out
 
     rows = np.arange(n_users)
@@ -163,8 +164,10 @@ def ucb_bandit(
     sums[rows[:, None], init_arms] = init_obs
     max_obs = np.max(init_obs, axis=1, keepdims=True)
     arms_hist = np.empty((n_users, pilots_k), dtype=np.int64) if return_history else None
-    if arms_hist is not None:
+    obs_hist = np.empty((n_users, pilots_k), dtype=np.float64) if return_history else None
+    if arms_hist is not None and obs_hist is not None:
         arms_hist[:, :n_beams] = init_arms
+        obs_hist[:, :n_beams] = init_obs
 
     for t in range(n_beams, pilots_k):
         means = np.divide(sums, np.maximum(counts, 1))
@@ -175,16 +178,18 @@ def ucb_bandit(
         counts[rows, a_next] += 1
         sums[rows, a_next] += obs_t
         max_obs = np.maximum(max_obs, obs_t[:, None])
-        if arms_hist is not None:
+        if arms_hist is not None and obs_hist is not None:
             arms_hist[:, t] = a_next
+            obs_hist[:, t] = obs_t
 
     means = np.where(counts > 0, np.divide(sums, np.maximum(counts, 1)), -np.inf)
     chosen, top3 = _top3_from_scores(means)
     out = {"chosen": chosen}
     if top3 is not None:
         out["top3"] = top3
-    if arms_hist is not None:
+    if arms_hist is not None and obs_hist is not None:
         out["arms"] = arms_hist
+        out["obs"] = obs_hist
     return out
 
 
@@ -237,6 +242,7 @@ def pr_etc_bandit(
         out["top3"] = top3
     if return_history:
         out["arms"] = arms
+        out["obs"] = obs
     return out
 
 
@@ -298,8 +304,10 @@ def pr_greedy_bandit(
     if pulled is not None:
         pulled[rows[:, None], init_arms] = True
     arms_hist = np.empty((n_users, pilots_k), dtype=np.int64) if return_history else None
-    if arms_hist is not None:
+    obs_hist = np.empty((n_users, pilots_k), dtype=np.float64) if return_history else None
+    if arms_hist is not None and obs_hist is not None:
         arms_hist[:, :m0] = init_arms
+        obs_hist[:, :m0] = init_obs
 
     for t in range(m0, pilots_k):
         best_g = np.argmax(np.divide(np.square(num), np.add(den, EPS)), axis=1)
@@ -316,8 +324,9 @@ def pr_greedy_bandit(
         y_t = obs_t if loss == "power" else np.sqrt(np.maximum(obs_t, 0.0))
         num += y_t[:, None] * phi_all[a_next]
         den += phi_sq_all[a_next]
-        if arms_hist is not None:
+        if arms_hist is not None and obs_hist is not None:
             arms_hist[:, t] = a_next
+            obs_hist[:, t] = obs_t
 
     best_g = np.argmax(np.divide(np.square(num), np.add(den, EPS)), axis=1)
     pred_scores = g_pow[:, best_g].T  # (N, B)
@@ -325,8 +334,9 @@ def pr_greedy_bandit(
     out: dict[str, np.ndarray] = {"chosen": chosen}
     if top3 is not None:
         out["top3"] = top3
-    if arms_hist is not None:
+    if arms_hist is not None and obs_hist is not None:
         out["arms"] = arms_hist
+        out["obs"] = obs_hist
     return out
 
 

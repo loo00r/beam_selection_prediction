@@ -20,6 +20,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "axes.titleweight": "bold",
+        "figure.titleweight": "bold",
+        "axes.edgecolor": "#333333",
+        "axes.linewidth": 0.9,
+        "grid.linestyle": "--",
+        "grid.alpha": 0.28,
+    }
+)
+
 from telecom import build_dft_codebook, load_benchmark_data
 from telecom.class_a import (
     build_hierarchical_codebook,

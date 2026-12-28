@@ -22,6 +22,18 @@ import numpy as np
 import pandas as pd
 import torch
 
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "axes.titleweight": "bold",
+        "figure.titleweight": "bold",
+        "axes.edgecolor": "#333333",
+        "axes.linewidth": 0.9,
+        "grid.linestyle": "--",
+        "grid.alpha": 0.28,
+    }
+)
+
 from telecom import build_dft_codebook, load_benchmark_data
 from telecom.class_a import PROBES_8, noisy_exhaustive_search
 from telecom.class_b import probe_features
@@ -229,10 +241,10 @@ def plot_class_b_finale_curves(
         s = df_all[df_all["model"] == m].set_index("condition").loc[SNR_ORDER]
         ax1.plot(range(4), s["within_1db"].values * 100.0, sty, lw=lw, ms=5.2, label=lbl)
 
-    # Add LSTM h=1 (temporal, K=0 future pilots) and majority prior line (44.2%)
-    sub_l = df_44[df_44["model"] == "LSTM 2x128 (h=1, train v10/20dB)"].set_index("condition")
+    # Add BeamLSTM h=4 (4-step horizon x 100 ms, K=0 future pilots; unified with Stages 6-7)
+    sub_l = df_44[df_44["model"] == "LSTM 2x128 (h=4, train v10/20dB)"].set_index("condition")
     l_vals = [float(sub_l.loc[f"v10_{c}", "within_1db"]) * 100.0 for c in SNR_ORDER]
-    ax1.plot(range(4), l_vals, "C3-.", marker="x", lw=1.7, ms=6, label="B: LSTM h=1 (0* fut.)")
+    ax1.plot(range(4), l_vals, "C3-.", marker="x", lw=1.7, ms=6, label="B: BeamLSTM h=4 (K=0)")
     ax1.axhline(44.2, color="#6b7280", ls=":", lw=1.2, label="Prior #63 (K=0, 44.2%)")
 
     ax1.set_xticks(range(4), SNR_LABELS)

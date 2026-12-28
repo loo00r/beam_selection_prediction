@@ -1,9 +1,9 @@
-"""Generate Stage 6 (Class D — BP-LLM vs Class B BeamLSTM) summary figure.
+"""Generate Stage 6 (Class D — BP-LLM vs. Class B BeamLSTM) summary figure.
 
 Produces results/stage6_bpllm_vs_lstm.png (3 panels):
-  1. Within <= 1 dB vs SNR (h=4, v=10 m/s, K=0 future pilots)
-  2. Speed Shift (v=10 -> 20 m/s) & Spatial Zones (FarN vs Red Wedge, h=4, 20 dB)
-  3. Hardware Cost Profile on RTX 5060 Ti (log scale: N=1 & Batch Latency, VRAM, Train Time, Params)
+  A. Within 1 dB vs. past-window SNR (h=4, v=10 m/s, K=0)
+  B. Velocity shift (v=10 -> 20 m/s) and spatial zones (FarN vs. near-BS wedge)
+  C. Runtime, memory, and parameter footprint on RTX 5060 Ti (log10)
 
 Run from repo root:
     MPLCONFIGDIR=/tmp/mpl MPLBACKEND=Agg .venv/bin/python benchmarks/stage6_plots.py
@@ -26,39 +26,48 @@ OUT_FIG = ROOT / "results" / "stage6_bpllm_vs_lstm.png"
 
 
 def main() -> None:
+    plt.rcParams.update(
+        {
+            "font.family": "DejaVu Sans",
+            "axes.titleweight": "bold",
+            "figure.titleweight": "bold",
+            "axes.edgecolor": "#333333",
+            "axes.linewidth": 0.9,
+            "grid.linestyle": "--",
+            "grid.alpha": 0.28,
+        }
+    )
+
     df_l = pd.read_csv(LSTM_CSV)
     df_b = pd.read_csv(BPLLM_CSV)
     df_z = pd.read_csv(ZONES_CSV)
     df_lat = pd.read_csv(LAT_CSV)
 
-    fig, axes = plt.subplots(1, 3, figsize=(16.5, 5.2), dpi=150)
+    fig, axes = plt.subplots(1, 3, figsize=(16.8, 5.4), dpi=180)
 
-    # --- Panel 1: Within <= 1 dB vs SNR at h=4 (v=10 m/s, K=0 future pilots) ---
+    # Panel A: Within 1 dB vs. past-window SNR (h=4)
     ax = axes[0]
     snrs = ["v10_SNR=inf", "v10_SNR=20dB", "v10_SNR=10dB", "v10_SNR=0dB"]
     x_ticks = np.arange(len(snrs))
     x_labels = ["Noiseless", "20 dB", "10 dB", "0 dB"]
 
     series = [
-        (df_l, "Last-Beam Hold (h=4)", "Last-Beam Hold", "#7f7f7f", "--", "o"),
-        (df_l, "LSTM 2x128 (h=4, train v10/20dB)", "Class B: BeamLSTM (2x128)", "#1f77b4", "-", "s"),
+        (df_l, "Last-Beam Hold (h=4)", "Last-Beam Hold (h=4)", "#7f7f7f", "--", "o"),
+        (df_l, "LSTM 2x128 (h=4, train v10/20dB)", "Class B: BeamLSTM (2×128)", "#1f77b4", "-", "s"),
         (df_b, "BP-LLM (GPT-2 6L + PaP) (h=4)", "Class D: BP-LLM (+PaP)", "#d62728", "-", "^"),
         (df_b, "BP-LLM (GPT-2 6L, w/o PaP) (h=4)", "Class D: BP-LLM (w/o PaP)", "#ff7f0e", "-.", "D"),
     ]
     for df_src, mname, label, color, ls, mk in series:
         sub = df_src[df_src["model"] == mname].set_index("condition")
         vals = [float(sub.loc[c, "within_1db"]) * 100.0 for c in snrs]
-        ax.plot(x_ticks, vals, label=label, color=color, linestyle=ls, marker=mk, lw=2.1, ms=6.5)
+        ax.plot(x_ticks, vals, label=label, color=color, linestyle=ls, marker=mk, lw=2.1, ms=6.2)
 
-    # Majority-class prior reference (#63, K=0)
-    ax.axhline(44.2, color="#444444", linestyle=":", lw=1.3, label="Static prior #63 (44.2%)")
-
-    # Direct clean callout at 0 dB in open white space
+    ax.axhline(44.2, color="#444444", linestyle=":", lw=1.3, label="Static Prior #63 (44.2%)")
     ax.annotate(
-        "+3.4 p.p. / -0.96 dB\nvs LSTM @ 0 dB",
+        "+3.4 p.p. / -0.96 dB\nvs. BeamLSTM at 0 dB",
         xy=(3.0, 49.6),
-        xytext=(1.55, 16.5),
-        fontsize=8.3,
+        xytext=(1.42, 16.5),
+        fontsize=8.2,
         color="#b2182b",
         fontweight="bold",
         arrowprops={"arrowstyle": "->", "color": "#b2182b", "lw": 1.2},
@@ -68,15 +77,15 @@ def main() -> None:
     ax.set_xticks(x_ticks)
     ax.set_xticklabels(x_labels)
     ax.set_ylim(0, 75)
-    ax.set_xlabel("Past-window cell-median SNR (v = 10 m/s)")
-    ax.set_ylabel("Users within <= 1 dB of ideal DFT-64 (%)")
-    ax.set_title("A. Horizon h=4 (0.4 s) Accuracy vs SNR (K=0)")
-    ax.grid(alpha=0.3)
-    ax.legend(loc="lower left", fontsize=8.0, frameon=True)
+    ax.set_xlabel("Past-window domain-median SNR (v = 10 m/s)")
+    ax.set_ylabel("Within 1 dB of ideal DFT-64 (%)")
+    ax.set_title("A. Within 1 dB vs. SNR (h=4: 4-step horizon × 100 ms, K=0)", fontsize=10.1)
+    ax.grid(True)
+    ax.legend(loc="lower left", fontsize=7.8, frameon=True)
 
-    # --- Panel 2: Speed shift & spatial zones (h=4, SNR=20 dB) ---
+    # Panel B: Velocity shift and spatial zones
     ax = axes[1]
-    groups = ["v=10 m/s\n(All test)", "v=20 m/s\n(Shift)", "FarN >700m\n(Canyon)", "Wedge\n480-510m"]
+    groups = ["v=10 m/s\n(full test)", "v=20 m/s\n(velocity shift)", "FarN >700 m\n(canyon)", "Wedge\n480–510 m"]
     gx = np.arange(len(groups))
     w = 0.25
 
@@ -92,7 +101,6 @@ def main() -> None:
             ].iloc[0]
         ) * 100.0
 
-    # Verified Stage 4 Step 4.4 BeamLSTM zones at v10_SNR=20dB, h=4 (FarN=88.6%, Wedge=2.3%)
     lstm_vals = [
         _get(df_l, "LSTM 2x128 (h=4, train v10/20dB)", "v10_SNR=20dB"),
         _get(df_l, "LSTM 2x128 (h=4, train v10/20dB)", "v20_SNR=20dB"),
@@ -112,9 +120,9 @@ def main() -> None:
         _get_zone("BP-LLM (GPT-2 6L, w/o PaP)", "v10_SNR=20dB", "Wedge 480-510"),
     ]
 
-    b1 = ax.bar(gx - w, lstm_vals, w, label="BeamLSTM (2x128)", color="#1f77b4", alpha=0.9)
-    b2 = ax.bar(gx, pap_vals, w, label="BP-LLM (+PaP)", color="#d62728", alpha=0.9)
-    b3 = ax.bar(gx + w, nopap_vals, w, label="BP-LLM (w/o PaP)", color="#ff7f0e", alpha=0.9)
+    b1 = ax.bar(gx - w, lstm_vals, w, label="BeamLSTM (2×128)", color="#1f77b4", alpha=0.9, edgecolor="#111", lw=0.4)
+    b2 = ax.bar(gx, pap_vals, w, label="BP-LLM (+PaP)", color="#d62728", alpha=0.9, edgecolor="#111", lw=0.4)
+    b3 = ax.bar(gx + w, nopap_vals, w, label="BP-LLM (w/o PaP)", color="#ff7f0e", alpha=0.9, edgecolor="#111", lw=0.4)
 
     for bars in (b1, b2, b3):
         for bar in bars:
@@ -129,14 +137,14 @@ def main() -> None:
             )
 
     ax.set_xticks(gx)
-    ax.set_xticklabels(groups, fontsize=8.8)
+    ax.set_xticklabels(groups, fontsize=8.5)
     ax.set_ylim(0, 112)
-    ax.set_ylabel("Within <= 1 dB of ideal DFT-64 (%)")
-    ax.set_title("B. Speed Shift & Spatial Blind Spot (h=4, 20 dB)")
-    ax.grid(axis="y", alpha=0.3)
-    ax.legend(loc="upper center", ncol=3, fontsize=7.5, frameon=True, columnspacing=0.9, handletextpad=0.4)
+    ax.set_ylabel("Within 1 dB of ideal DFT-64 (%)")
+    ax.set_title("B. Velocity shift and spatial zones (h=4, 20 dB SNR)", fontsize=10.1)
+    ax.grid(axis="y")
+    ax.legend(loc="upper center", ncol=3, fontsize=7.3, frameon=True, columnspacing=0.8, handletextpad=0.35)
 
-    # --- Panel 3: Hardware Cost Explosion on RTX 5060 Ti (log scale) ---
+    # Panel C: Runtime, memory, and parameter footprint (log10)
     ax = axes[2]
     lat_map = df_lat.set_index("model")
     m_lstm = "BeamLSTM (2x128, Class B ref)"
@@ -147,7 +155,7 @@ def main() -> None:
     t_pap = float(df_b[df_b["model"].str.startswith(m_pap)]["train_time_s"].iloc[0])
     t_nopap = float(df_b[df_b["model"].str.startswith(m_nopap)]["train_time_s"].iloc[0])
 
-    metrics = ["Batch\n(us/UE)", "True N=1\n(us/UE)", "Train\nTime (s)", "Train\nVRAM (MB)", "Params\n(x10^3)"]
+    metrics = ["Batch\n(µs/UE)", "Single-UE\nN=1 (µs)", "Train\ntime (s)", "Train peak\nVRAM (MB)", "Params\n(×10³)"]
     mx = np.arange(len(metrics))
     c_lstm = [
         float(lat_map.loc[m_lstm, "batch_us_per_user"]),
@@ -171,9 +179,9 @@ def main() -> None:
         float(lat_map.loc[m_pap, "n_params_total"]) / 1e3,
     ]
 
-    r1 = ax.bar(mx - w, c_lstm, w, label="BeamLSTM", color="#1f77b4", alpha=0.9)
-    r2 = ax.bar(mx, c_nopap, w, label="BP-LLM (w/o PaP)", color="#ff7f0e", alpha=0.9)
-    r3 = ax.bar(mx + w, c_pap, w, label="BP-LLM (+PaP)", color="#d62728", alpha=0.9)
+    r1 = ax.bar(mx - w, c_lstm, w, label="BeamLSTM", color="#1f77b4", alpha=0.9, edgecolor="#111", lw=0.4)
+    r2 = ax.bar(mx, c_nopap, w, label="BP-LLM (w/o PaP)", color="#ff7f0e", alpha=0.9, edgecolor="#111", lw=0.4)
+    r3 = ax.bar(mx + w, c_pap, w, label="BP-LLM (+PaP)", color="#d62728", alpha=0.9, edgecolor="#111", lw=0.4)
 
     def _fmt(idx: int, v: float) -> str:
         if idx == 4:
@@ -196,21 +204,20 @@ def main() -> None:
     ax.set_yscale("log")
     ax.set_ylim(1.0, 5e5)
     ax.set_xticks(mx)
-    ax.set_xticklabels(metrics, fontsize=8.3)
-    ax.set_ylabel("Measured RTX 5060 Ti cost (log scale)")
-    ax.set_title("C. Hardware Cost Profile (Z3, Z4 — log10)")
-    ax.grid(axis="y", which="both", alpha=0.25)
-    ax.legend(loc="upper left", fontsize=8.0, frameon=True)
+    ax.set_xticklabels(metrics, fontsize=8.2)
+    ax.set_ylabel("Measured cost on RTX 5060 Ti (log scale)")
+    ax.set_title("C. Runtime, memory, and parameter footprint (Z3, Z4)", fontsize=10.1)
+    ax.grid(axis="y", which="both")
+    ax.legend(loc="upper left", fontsize=7.8, frameon=True)
 
     fig.suptitle(
-        "Stage 6 (Class D): BP-LLM (Frozen GPT-2 6L) vs Class B BeamLSTM on Spatially-Disjoint O1_28 Trajectories",
-        fontsize=12.0,
-        fontweight="bold",
+        "Class D (BP-LLM on frozen GPT-2 6L) vs. Class B (BeamLSTM) on O1_28 trajectories",
+        fontsize=11.5,
         y=0.99,
     )
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.945))
     OUT_FIG.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT_FIG, dpi=150)
+    fig.savefig(OUT_FIG, dpi=180)
     plt.close(fig)
     print(f"Saved: {OUT_FIG}")
 

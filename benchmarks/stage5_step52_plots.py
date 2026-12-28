@@ -19,6 +19,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "axes.titleweight": "bold",
+        "figure.titleweight": "bold",
+        "axes.edgecolor": "#333333",
+        "axes.linewidth": 0.9,
+        "grid.linestyle": "--",
+        "grid.alpha": 0.28,
+    }
+)
+
 from telecom import load_benchmark_data
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,8 +64,8 @@ def plot_patterns_cdf_pareto(
     for key, lbl, col, ls, lw in [
         ("sac_k12_fb0", "SAC K=12 (fb=0%)", "#16a34a", "-", 2.0),
         ("ddpg_k12_fb0", "DDPG K=12 (fb=0%)", "#2563eb", "--", 1.5),
-        ("sac_k12_fb40", "SAC K=12 (fb=40%)", "#d97706", "-", 1.9),
-        ("ddpg_k12_fb40", "DDPG K=12 (fb=40%)", "#dc2626", "-", 1.9),
+        ("sac_k12_fb40", "SAC K=12 (40% corrupted feedback)", "#d97706", "-", 1.9),
+        ("ddpg_k12_fb40", "DDPG K=12 (40% corrupted feedback)", "#dc2626", "-", 1.9),
     ]:
         ax1.plot(u_grid, _envelope_db(npz[key], u_grid), ls, color=col, lw=lw, label=lbl)
     ax1.set_xlabel("Spatial frequency u = sin(phi) (canyon at u = +/-1)")
@@ -70,10 +82,10 @@ def plot_patterns_cdf_pareto(
     cdf_specs = [
         (loss_dlcb, "Class-B: DLCB K=12 (91.6%)", "#1d4ed8", ":", 1.6),
         (loss_bai, "Class-C: PR-Greedy BAI K=26 (84.0%)", "#0f766e", "-.", 1.7),
-        (npz["loss20_sac_k12_fb0"], "Class-C: SAC K=12 fb=0% (63.7%)", "#16a34a", "-", 2.1),
-        (npz["loss20_ddpg_k12_fb0"], "Class-C: DDPG K=12 fb=0% (62.7%)", "#2563eb", "--", 1.5),
-        (npz["loss20_sac_k12_fb40"], "Class-C: SAC K=12 fb=40% (34.1%)", "#d97706", "-", 2.0),
-        (npz["loss20_ddpg_k12_fb40"], "Class-C: DDPG K=12 fb=40% (4.6%)", "#dc2626", "-", 2.0),
+        (npz["loss20_sac_k12_fb0"], "Class-C: SAC K=12 clean fb (63.7%)", "#16a34a", "-", 2.1),
+        (npz["loss20_ddpg_k12_fb0"], "Class-C: DDPG K=12 clean fb (62.7%)", "#2563eb", "--", 1.5),
+        (npz["loss20_sac_k12_fb40"], "Class-C: SAC K=12, 40% corrupted fb (34.1%)", "#d97706", "-", 2.0),
+        (npz["loss20_ddpg_k12_fb40"], "Class-C: DDPG K=12, 40% corrupted fb (4.6%)", "#dc2626", "-", 2.0),
     ]
     for lv, lbl, col, ls, lw in cdf_specs:
         xs = np.sort(lv)
@@ -87,7 +99,7 @@ def plot_patterns_cdf_pareto(
     ax2.set_ylabel("CDF of test users (%)")
     ax2.grid(True, alpha=0.3)
     ax2.legend(fontsize=7.3, loc="lower right")
-    ax2.set_title("Loss CDF @20 dB: Clean vs 40% Feedback Noise", fontsize=10.2)
+    ax2.set_title("Loss CDF @20 dB: Clean vs. 40% Corrupted Feedback", fontsize=10.2)
 
     # Panel 3: Updated 3-Paradigm Pareto Slice at SNR=10 dB (Class A + Class B + Class C)
     pts = [
@@ -149,17 +161,17 @@ def plot_rl_rx1_map(npz: dict[str, np.ndarray], save_path: Path) -> None:
         (
             axes[0],
             npz["loss20_sac_k12_fb0"],
-            "SAC K=12 (fb=0%, SNR=20 dB)\nFarN 87.2% | South 88.6% | Wedge 2.4%",
+            "SAC K=12 (clean feedback, SNR=20 dB)\nFarN 87.2% | South 88.6% | Near-BS 2.4%",
         ),
         (
             axes[1],
             npz["loss20_ddpg_k12_fb40"],
-            "DDPG K=12 (fb=40%, SNR=20 dB)\nall 4.6% | FarN 1.8% (coherent collapse)",
+            "DDPG K=12 (40% corrupted feedback, SNR=20 dB)\nall 4.6% | FarN 1.8%",
         ),
         (
             axes[2],
             npz["loss20_sac_k12_fb40"],
-            "SAC K=12 (fb=40%, SNR=20 dB)\nall 34.1% | FarN 61.1% (stochastic survival)",
+            "SAC K=12 (40% corrupted feedback, SNR=20 dB)\nall 34.1% | FarN 61.1%",
         ),
     ]
     for ax, lv, title in panels:

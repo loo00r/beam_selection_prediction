@@ -2,7 +2,7 @@ class,model,input_assumption,pilots_k,w1db_inf_pct,w1db_20db_pct,w1db_10db_pct,w
 Class-A,Noisy Exhaustive DFT-64,Full 64 DFT pilots,64,100.0,89.7,66.6,30.6,1.409,6.873,63.5,3.484,0.0,0,Pareto (10 dB)
 Class-A,"Greedy CRS (d=0.05, K=26)",26 calibrated DFT pilots,26,83.2,73.8,52.0,21.5,5.095,9.338,27.2,1.446,0.0,0,Dominated
 Class-A,"Greedy CRS (d=0.20, K=9)",9 calibrated DFT pilots,9,73.7,65.6,49.2,25.2,6.294,8.905,20.6,0.537,0.0,0,Pareto (10 dB)
-Class-A,Hier BMW-SS (PA-limited),2-branch wide-beam tree,12,87.9,58.6,34.9,11.7,9.848,17.566,9.1,0.754,0.0,0,Dominated
+Class-A,Hier BMW-SS (PA-limited),2-branch wide-beam tree,12,87.9,58.6,34.9,11.7,9.848,17.566,9.1,0.755,0.0,0,Dominated
 Class-A,8 Probes + 7 Local (waveweaver),8 DFT + 7 local neighbors,15,95.2,61.4,36.5,14.2,9.274,16.707,10.4,0.942,0.0,0,Dominated
 Class-B,1-NN (pos),2D GPS coords (no pilots),0,54.0,54.0,54.0,54.0,6.103,6.103,21.5,0.944,0.0,0,Zero-pilot / side-info
 Class-B,MLP 128-128 (pos),2D GPS coords (no pilots),0,66.1,66.1,66.1,66.1,3.631,3.631,38.1,0.043,5.4,25536,Zero-pilot / side-info
