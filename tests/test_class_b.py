@@ -71,3 +71,39 @@ def test_1nn_and_cuda_mlp_step41_smoke_and_topk_monotonicity() -> None:
     picked = confirm_candidates_with_pilots(ds.h[te][:16], w64, cands, noise_var=0.0)
     expected = cands[np.arange(16), np.argmax(g_sub[:16][:, [0, 32, 63]], axis=1)]
     assert np.array_equal(picked, expected)
+
+
+def test_dlcb_and_dlgf_constant_modulus_and_cuda_forward() -> None:
+    from telecom.dlgf_models import fit_dlcb, fit_dlgf, predict_dlcb_cuda, predict_dlgf_cuda
+    from telecom.pilots import cell_median_noise_var
+
+    assert torch.cuda.is_available()
+    ds = load_benchmark_data()
+    tr, cal, te = ds.train_mask, ds.cal_mask, ds.test_mask
+    nv20 = cell_median_noise_var(ds.gain_db[tr], 20.0)
+
+    cb = fit_dlcb(
+        ds.h[tr], ds.best[tr], ds.h[cal], ds.best[cal],
+        delta_train=ds.delta_train, train_noise_var=nv20, n_probes=8, max_epochs=5, device="cuda",
+    )
+    gf = fit_dlgf(
+        ds.h[tr], ds.h[cal],
+        delta_train=ds.delta_train, train_noise_var=nv20, n_probes=8, max_epochs=5, device="cuda",
+    )
+
+    # Constant-modulus constraint |w_{k,n}| == 1/sqrt(32) for probing codebooks & synthesized beams
+    for m in (cb.model, gf.model):
+        w_p = m.prober.probing_codebook().detach().cpu().numpy()
+        assert w_p.shape == (8, 32)
+        assert np.allclose(np.abs(w_p), 1.0 / np.sqrt(32), atol=1e-5)
+
+    h_te_s = torch.from_numpy((ds.h[te][:64] / ds.delta_train).astype(np.complex64)).cuda()
+    out_cb = predict_dlcb_cuda(cb, h_te_s, nv20)
+    out_gf = predict_dlgf_cuda(gf, ds.h[te][:64], h_te_s, nv20)
+    w_gf = gf.model(h_te_s, nv20 / (ds.delta_train**2)).detach().cpu().numpy()
+    assert out_cb["chosen"].shape == (64,) and out_cb["top3"].shape == (64, 3)
+    assert out_gf["achieved_gain_db"].shape == (64,)
+    assert np.allclose(np.abs(w_gf), 1.0 / np.sqrt(32), atol=1e-5)
+    # Grid-free constant-modulus beam cannot exceed EGC upper bound
+    egc_db = 10.0 * np.log10((np.sum(np.abs(ds.h[te][:64]), axis=1) ** 2) / 32.0 + 1e-30)
+    assert np.all(out_gf["achieved_gain_db"] <= egc_db + 1e-3)
