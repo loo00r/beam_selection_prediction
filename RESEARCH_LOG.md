@@ -19,7 +19,7 @@
 
 ---
 
-## Етап 1. Розвідка даних `O1_28`, кодбук та підготовка датасету (`IN PROGRESS`)
+## Етап 1. Розвідка даних `O1_28`, кодбук та підготовка датасету (`DONE`)
 
 ### 1.1. Реальна структура `deepmimo_scenarios/o1_28` (DeepMIMO v4)
 
@@ -158,3 +158,35 @@
 | **`test_core` (`dist ≥ 5 м`)** | **3 190** | **-113.072** | **-112.502** | **-112.296** | **0.569 / 1.151** | **0.776** |
 
 - **Межі висновків для базової вибірки `TX_3 → RX_1`:** усі `20 387` точок мають **`los = 1` (100% LoS)**. Це коректна контрольна база для порівняння 4 парадигм у прямій видимості з каньйонною багатопроменевістю, але вона **не доводить** висновків щодо NLoS або перенесення на інші БС/частоти — ці режими перевіряються окремо в матриці деградації (Рівень Б / Етап 7).
+
+---
+
+## Етап 2. Єдиний бенчмарк-оцінювач (`IN PROGRESS` — очікує підтвердження)
+
+### 2.1. Модулі та єдиний протокол $(Z_1, Z_2, Z_3, Z_4)$
+- [src/telecom/dataset.py](src/telecom/dataset.py): завантажувач кешу `data/o1_tx3_rx1_ula32_1m_full.npz`, канонічний `tile_split(30m, seed=0)` + контрольний `random_split`, маска ядра `test_core_mask` (`dist_to_train >= 5.0 м`) та масштабування `delta_train` строго по `train`.
+- [src/telecom/evaluator.py](src/telecom/evaluator.py): єдина функція `evaluate_model(...)` для дискретних кодбукових (`chosen`, `top3`) і неперервних grid-free (`achieved_gain_db` / `beam_vectors_to_gain_db`) методів із заміром:
+  - $Z_1$: `top1_acc`, `top3_acc`, `within_1db`, `mean_loss_db`, `p90_loss_db`, `mean_gain_db` (відносно Noiseless DFT-64) на повному `test` і на `test_core`.
+  - $Z_2$: `pilots_k` (кількість пілотів на користувача).
+  - $Z_3$: `latency_us_per_user` (warmup + `torch.cuda.synchronize()` на GPU або `time.perf_counter_ns()` на CPU) і `train_time_s`.
+  - $Z_4$: `peak_vram_mb` (`torch.cuda.max_memory_allocated()`) і `n_params`.
+- [tests/test_evaluator.py](tests/test_evaluator.py): unit-тести точних значень $Z_1$, MRT-вектора, цілісності тайлів, інваріанта `dist(test_core, train) >= 5.0 м` і замірів CPU/CUDA на RTX 5060 Ti.
+
+### 2.2. Перевірка (`VERIFIED`)
+- **Тести та лінтер:** `pytest -v` — **`8 passed`**, `ruff check src tests` — **`All checks passed!`**.
+- **Контроль сплітів (`tile` vs `random`):**
+  - `tile_split (30 м)`: `train=11 751`, `cal=4 394`, `test=4 242`, **`test_core=3 190` (75.2%)**, `delta_train=3.403e-06`.
+  - `random_split`: `train=12 178`, `cal=4 113`, `test=4 096`, **`test_core=0` (0.0%)**, `delta_train=5.860e-06` — жодна тестова точка не віддалена від `train` хоча б на `5 м`.
+
+### 2.3. Стартова таблиця еталонів через `evaluate_model` (`TX_3 → RX_1`, `test = 4 242`, `test_core = 3 190`, RTX 5060 Ti / CPU, `VERIFIED`)
+
+| Модель | Пілоти $K$ | Top-1 | Top-3 | $\le 1\text{ дБ}$ (`test`) | Сер. втрата (`test`, дБ) | p90 втрата (дБ) | $\le 1\text{ дБ}$ (`core`) | Сер. втрата (`core`, дБ) | Латентність ($\mu\text{s}$/UE, batch) | Пік VRAM (МБ) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Noiseless Exhaustive DFT-64 (CPU) | 64 | 100.0% | 100.0% | 100.0% | 0.000 | 0.000 | 100.0% | 0.000 | 2.51 | 0.0 |
+| Noiseless Exhaustive DFT-64 (CUDA) | 64 | 100.0% | 100.0% | 100.0% | 0.000 | 0.000 | 100.0% | 0.000 | 0.02 | 35.1 |
+| EGC Upper Bound (Analog, ideal CSI) | — | — | — | 100.0% | -0.565 | -0.059 | 100.0% | -0.569 | 1.03 | 0.0 |
+| MRT Upper Bound (Digital, ideal CSI) | — | — | — | 100.0% | -0.790 | -0.090 | 100.0% | -0.776 | 0.12 | 0.0 |
+| 3D Geometric Pointing ($\Delta z = -4\text{ м}$) | 0 | 82.3% | 90.5% | 88.8% | 0.554 | 1.365 | 89.6% | 0.514 | 0.39 | 0.0 |
+| 2D Geometric Pointing ($\Delta z = 0$) | 0 | 77.0% | 90.2% | 84.7% | 0.748 | 2.396 | 85.3% | 0.719 | 0.39 | 0.0 |
+
+*(Примітка: для `EGC` і `MRT` від'ємна втрата означає виграш понад дискретний DFT-64 кодбук; пік `35.1 МБ` на CUDA включає базовий робочий буфер cuBLAS PyTorch.)*
