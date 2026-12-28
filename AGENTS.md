@@ -90,6 +90,12 @@ All experiments and conclusions in this study follow four scientific principles:
    - Evaluate models across $(Z_1, Z_2, Z_3, Z_4)$, eliminate dominated solutions, and construct the **Pareto front**.
 4. **Boundaries of Applicability («Why and When»):**
    - Stress-test models under degradation (SNR drop $20 \to 10 \to 0\text{ dB}$, phase impairments, unseen BS or frequency shift `O1_60` without retraining) and explain the physical/mathematical cause of wins and failures.
+5. **Scientific Novelty Anchor & Scope (`DECIDED`):**
+   - Format: large-scale **laboratory study and analytical report** for the advisor — strictly **Levels A + B**.
+   - Reference repos in `external/` are **only baseline bricks**, not the study itself.
+   - **Level A:** Unified leak-free 4-paradigm bench on identical data, spatial split (no neighbor/normalization leakage), and matched RTX 5060 Ti latency/VRAM → single Pareto front.
+   - **Level B:** Shared degradation matrix across all 4 paradigms (SNR, feedback/phase noise, cross-BS / `O1_60` shift) → exact applicability boundaries.
+   - **Out of scope (deferred to future paper):** **Level C** (adaptive hybrid Meta-Selector / Router policy) — do NOT build or push it in this study.
 
 ---
 
