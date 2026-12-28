@@ -1,0 +1,16 @@
+class,model,input_assumption,pilots_k,w1db_inf_pct,w1db_20db_pct,w1db_10db_pct,w1db_0db_pct,loss_20db_db,loss_10db_db,egc_pct_at_20db,latency_us,vram_mb,n_params,pareto_status
+Class-A,Noisy Exhaustive DFT-64,Full 64 DFT pilots,64,100.0,89.7,66.6,30.6,1.409,6.873,63.5,3.484,0.0,0,Pareto (10 dB)
+Class-A,"Greedy CRS (d=0.05, K=26)",26 calibrated DFT pilots,26,83.2,73.8,52.0,21.5,5.095,9.338,27.2,1.446,0.0,0,Dominated
+Class-A,"Greedy CRS (d=0.20, K=9)",9 calibrated DFT pilots,9,73.7,65.6,49.2,25.2,6.294,8.905,20.6,0.537,0.0,0,Pareto (10 dB)
+Class-A,Hier BMW-SS (PA-limited),2-branch wide-beam tree,12,87.9,58.6,34.9,11.7,9.848,17.566,9.1,0.754,0.0,0,Dominated
+Class-A,8 Probes + 7 Local (waveweaver),8 DFT + 7 local neighbors,15,95.2,61.4,36.5,14.2,9.274,16.707,10.4,0.942,0.0,0,Dominated
+Class-B,1-NN (pos),2D GPS coords (no pilots),0,54.0,54.0,54.0,54.0,6.103,6.103,21.5,0.944,0.0,0,Zero-pilot / side-info
+Class-B,MLP 128-128 (pos),2D GPS coords (no pilots),0,66.1,66.1,66.1,66.1,3.631,3.631,38.1,0.043,5.4,25536,Zero-pilot / side-info
+Class-B,RFF-MLP (pos),2D GPS + RFF (no pilots),0,67.8,67.8,67.8,67.8,4.469,4.469,31.4,0.053,33.4,41280,Zero-pilot / side-info
+Class-B,MLP (8 probes + top-3),8 fixed DFT (clean train) + 3,11,92.9,40.3,19.9,7.4,9.963,16.759,8.9,0.711,5.7,25920,Dominated
+Class-B,CC-ISOMAP + RFF-MLP (8 probes),8 fixed DFT -> 2D ISOMAP,8,53.9,50.0,42.5,39.9,9.156,10.606,10.7,59.231,34.3,41280,Dominated
+Class-B,"RFF-Linear (8 probes, train 20dB)",8 fixed DFT (train 20dB),8,64.9,56.0,43.0,37.2,5.707,9.007,23.6,0.596,37.5,32832,Pareto (10 dB)
+Class-B,"DLCB (K=8, train 20dB)",8 learned analog probes,8,90.7,86.5,38.6,8.5,1.806,14.318,57.9,0.06,34.5,38016,Pareto (20 dB)
+Class-B,"DLCB (K=12, train 20dB)",12 learned analog probes,12,94.0,91.6,50.9,11.4,0.702,10.856,74.7,0.061,34.6,38912,Pareto (20 dB)
+Class-B,"DLGF (K=12, train 20dB)",12 learned probes -> grid-free,12,82.5,81.0,46.3,7.5,3.558,8.274,38.7,0.132,34.6,38912,Pareto (10 dB)
+Class-B (Temp),"LSTM 2x128 (h=1, v=10 m/s)",8 past noisy slots (0 future K),0,62.3,62.3,57.0,41.3,4.536,5.568,,2.363,232.9,235776,Zero-pilot / side-info
