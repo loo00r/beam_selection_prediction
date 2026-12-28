@@ -1,0 +1,21 @@
+method,pilots_k,n_eval,single_ue_us
+UCB (N=1),8,100,17.4
+PR-ETC L=1 VarPro (N=1),8,100,28.96
+PR-Greedy L=1 VarPro (N=1),8,100,125.25
+PR-Greedy amp L=1 VarPro (N=1),8,100,132.41
+UCB (N=1),12,100,17.34
+PR-ETC L=1 VarPro (N=1),12,100,30.52
+PR-Greedy L=1 VarPro (N=1),12,100,173.47
+PR-Greedy amp L=1 VarPro (N=1),12,100,182.07
+UCB (N=1),16,100,18.07
+PR-ETC L=1 VarPro (N=1),16,100,31.96
+PR-Greedy L=1 VarPro (N=1),16,100,222.46
+PR-Greedy amp L=1 VarPro (N=1),16,100,234.12
+UCB (N=1),26,100,18.29
+PR-ETC L=1 VarPro (N=1),26,100,35.23
+PR-Greedy L=1 VarPro (N=1),26,100,341.05
+PR-Greedy amp L=1 VarPro (N=1),26,100,359.82
+PR-ETC L=2 scipy MLE (N=1),12,40,3718.55
+PR-Greedy L=2 scipy MLE (N=1),12,12,63030.55
+PR-ETC L=2 scipy MLE (N=1),26,40,4944.16
+PR-Greedy L=2 scipy MLE (N=1),26,12,131345.99
