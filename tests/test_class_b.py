@@ -107,3 +107,41 @@ def test_dlcb_and_dlgf_constant_modulus_and_cuda_forward() -> None:
     # Grid-free constant-modulus beam cannot exceed EGC upper bound
     egc_db = 10.0 * np.log10((np.sum(np.abs(ds.h[te][:64]), axis=1) ** 2) / 32.0 + 1e-30)
     assert np.all(out_gf["achieved_gain_db"] <= egc_db + 1e-3)
+
+
+def test_rff_and_isomap_channel_chart_step43() -> None:
+    from telecom.rff_cc import (
+        fit_isomap_chart,
+        fit_rff_classifier,
+        predict_rff_topk,
+        transform_isomap_chart,
+    )
+
+    assert torch.cuda.is_available()
+    ds = load_benchmark_data()
+    w64, _, _ = build_dft_codebook((32, 1), (2, 1))
+    tr, cal, te = ds.train_mask, ds.cal_mask, ds.test_mask
+
+    x_tr = probe_features(measure_pilots(ds.h[tr], w64[PROBES_8], 0.0))
+    x_ca = probe_features(measure_pilots(ds.h[cal], w64[PROBES_8], 0.0))
+    x_te = probe_features(measure_pilots(ds.h[te][:128], w64[PROBES_8], 0.0))
+
+    # ISOMAP Channel Chart fitted on tiny landmark subset -> 2D pseudo-coordinates
+    chart = fit_isomap_chart(x_tr, n_components=2, n_neighbors=10, max_landmarks=300, seed=0)
+    z_tr = transform_isomap_chart(chart, x_tr[:300])
+    z_ca = transform_isomap_chart(chart, x_ca[:100])
+    z_te = transform_isomap_chart(chart, x_te)
+    assert z_tr.shape == (300, 2) and z_te.shape == (128, 2)
+
+    # RFF-Linear and RFF-MLP on CUDA
+    rff_lin = fit_rff_classifier(
+        z_tr, ds.best[tr][:300], z_ca, ds.best[cal][:100],
+        kind="linear", n_rff=128, sigma_grid=(0.3,), max_epochs=5, device="cuda",
+    )
+    rff_mlp = fit_rff_classifier(
+        z_tr, ds.best[tr][:300], z_ca, ds.best[cal][:100],
+        kind="mlp", n_rff=64, sigma_grid=(0.3,), max_epochs=5, device="cuda",
+    )
+    assert count_parameters(rff_lin.model) == 256 * 64 + 64
+    assert predict_rff_topk(rff_lin, z_te)["chosen"].shape == (128,)
+    assert predict_rff_topk(rff_mlp, z_te)["top3"].shape == (128, 3)

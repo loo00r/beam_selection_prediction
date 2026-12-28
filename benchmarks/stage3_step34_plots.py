@@ -130,7 +130,11 @@ def plot_curves_and_pareto(df: pd.DataFrame, save_path: Path) -> None:
 
 
 def plot_rx1_error_map(save_path: Path) -> None:
-    """Two horizontal 2D street strips of RX_1 showing spatial error inversion at SNR=20 dB."""
+    """Two side-by-side native DeepMIMO O1_28 city maps at SNR=20 dB: BMW-SS vs Greedy CRS."""
+    import deepmimo as dm
+
+    dm.config("scenarios_folder", str((ROOT / "deepmimo_scenarios").resolve()))
+    scene = dm.load("o1_28", tx_sets=[4], rx_sets=[0], matrices=[]).scene
     ds = load_benchmark_data(split_mode="tile", tile_m=30.0, seed=0, core_dist_m=5.0)
     tr, cal, te = ds.train_mask, ds.cal_mask, ds.test_mask
     w64, _, _ = build_dft_codebook((32, 1), (2, 1))
@@ -146,32 +150,28 @@ def plot_rx1_error_map(save_path: Path) -> None:
 
     loss_bmw = ideal - g_te[idx, hierarchical_search(h_te, tree_bmw, nv20, np.random.default_rng(0))["chosen"]]
     loss_crs = ideal - g_te[idx, greedy_crs_search(h_te, w64, sub26, nv20, np.random.default_rng(0))["chosen"]]
+    np.savez_compressed(
+        RES / "stage3_losses_20db.npz",
+        bmw_k12=loss_bmw.astype(np.float32),
+        crs_k26=loss_crs.astype(np.float32),
+    )
 
-    fig, axes = plt.subplots(2, 1, figsize=(12.2, 4.6), sharex=True, sharey=True)
-    panels = [
-        (axes[0], loss_bmw, "Hier BMW-SS (K=12) at SNR=20 dB — strong near BS (89.5%), breaks far north (32.2%)"),
-        (axes[1], loss_crs, "Greedy CRS (d=0.05, K=26) at SNR=20 dB — misses unseen near-BS tile (52.0%), strong far canyon (82-98%)"),
-    ]
-    sc = None
-    for ax, loss_vals, title in panels:
-        ax.scatter(pos_seen[:, 1], pos_seen[:, 0], c="#e5e7eb", s=3, marker="s", label="train/cal tiles")
-        sc = ax.scatter(
-            pos_te[:, 1], pos_te[:, 0], c=np.clip(loss_vals, 0.0, 20.0),
-            cmap="RdYlGn_r", vmin=0.0, vmax=20.0, s=5, marker="s",
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 9.0))
+    for ax, lv, title in [
+        (axes[0], loss_bmw, "Hier BMW-SS (K=12, SNR=20 dB)\nnear BS 89.5% | far north 32.2%"),
+        (axes[1], loss_crs, "Greedy CRS (K=26, SNR=20 dB)\nnear BS 52.0% | far canyon 82-98%"),
+    ]:
+        scene.plot(proj_3d=False, title=False, ax=ax)
+        ax.scatter(pos_seen[:, 0], pos_seen[:, 1], c="#d1d5db", s=3, alpha=0.5, label="train/cal")
+        dm.plot_coverage(
+            pos_te, np.clip(lv, 0.0, 20.0), bs_pos=ds.bs_pos, cmap="RdYlGn_r", lims=(0.0, 20.0),
+            scat_sz=6, equal_aspect=True, tight=False, cbar_title="Loss vs DFT-64 (dB)",
+            title=title, ax=ax,
         )
-        ax.scatter(ds.bs_pos[1], ds.bs_pos[0], c="red", marker="*", s=140, zorder=5, label="TX_3")
-        ax.axvline(ds.bs_pos[1], color="red", ls=":", lw=0.9, alpha=0.6)
-        ax.set_ylabel("Street width x (m)")
-        ax.set_ylim(231, 282)
-        ax.set_xlim(292, 854)
-        ax.set_title(title, fontsize=10)
-        ax.grid(True, alpha=0.2)
-    axes[0].legend(loc="upper left", fontsize=8, framealpha=0.92)
-    axes[1].set_xlabel("Main street coordinate y (m) — TX_3 at y = 489.5 m")
-
-    fig.subplots_adjust(right=0.91, hspace=0.35, top=0.91, bottom=0.13, left=0.07)
-    cbar_ax = fig.add_axes([0.925, 0.13, 0.018, 0.78])
-    fig.colorbar(sc, cax=cbar_ax, label="Beamforming loss vs ideal DFT-64 (dB, clipped at 20)")
+        ax.set_xlim(110, 410)
+        ax.set_ylim(280, 865)
+        ax.legend(loc="lower right", fontsize=8)
+    fig.tight_layout()
     fig.savefig(save_path, dpi=150)
     plt.close(fig)
 
