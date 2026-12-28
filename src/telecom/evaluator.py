@@ -60,46 +60,49 @@ def beam_vectors_to_gain_db(h: np.ndarray, w_pred: np.ndarray) -> np.ndarray:
 
 
 def measure_inference(
-    predict_fn: Callable[[], Any],
+    bench_fn: Callable[[], Any],
     n_users: int,
     *,
     device: str = "cpu",
     n_warmup: int = 3,
     n_repeats: int = 10,
-) -> tuple[Any, float, float]:
-    """Benchmark per-user latency (us) and peak GPU VRAM (MB) fairly on CPU or CUDA."""
-    use_cuda = device.startswith("cuda") and torch.cuda.is_available()
-
-    if use_cuda:
-        torch.cuda.synchronize()
+) -> tuple[float, float]:
+    """Benchmark per-user latency (us) and peak GPU VRAM (MB) strictly on CPU or CUDA."""
+    if device == "cpu":
         for _ in range(n_warmup):
-            _ = predict_fn()
-        torch.cuda.synchronize()
-        torch.cuda.reset_peak_memory_stats()
-
+            _ = bench_fn()
         t0 = time.perf_counter_ns()
-        result = None
         for _ in range(n_repeats):
-            result = predict_fn()
-        torch.cuda.synchronize()
-        elapsed_ns = time.perf_counter_ns() - t0
-        peak_vram_mb = float(torch.cuda.max_memory_allocated() / (1024.0**2))
-    else:
-        for _ in range(n_warmup):
-            _ = predict_fn()
-        t0 = time.perf_counter_ns()
-        result = None
-        for _ in range(n_repeats):
-            result = predict_fn()
+            _ = bench_fn()
         elapsed_ns = time.perf_counter_ns() - t0
         peak_vram_mb = 0.0
+    elif device == "cuda" or device.startswith("cuda:"):
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                f"Device '{device}' requested, but torch.cuda.is_available() is False."
+            )
+        cuda_dev = torch.device(device)
+        torch.cuda.synchronize(cuda_dev)
+        for _ in range(n_warmup):
+            _ = bench_fn()
+        torch.cuda.synchronize(cuda_dev)
+        torch.cuda.reset_peak_memory_stats(cuda_dev)
 
-    latency_us = float((elapsed_ns / n_repeats) / max(1, n_users) / 1e3)
-    return result, latency_us, peak_vram_mb
+        t0 = time.perf_counter_ns()
+        for _ in range(n_repeats):
+            _ = bench_fn()
+        torch.cuda.synchronize(cuda_dev)
+        elapsed_ns = time.perf_counter_ns() - t0
+        peak_vram_mb = float(torch.cuda.max_memory_allocated(cuda_dev) / (1024.0**2))
+    else:
+        raise ValueError(f"Unsupported device '{device}'. Expected 'cpu', 'cuda', or 'cuda:<idx>'.")
+
+    latency_us = float((elapsed_ns / max(1, n_repeats)) / max(1, n_users) / 1e3)
+    return latency_us, peak_vram_mb
 
 
 def count_parameters(model: Any) -> int:
-    """Count trainable + buffer parameters for PyTorch modules (0 for non-PyTorch models)."""
+    """Count parameters (numel) for PyTorch modules (0 for non-PyTorch models)."""
     if isinstance(model, torch.nn.Module):
         return int(sum(p.numel() for p in model.parameters()))
     return 0
@@ -114,6 +117,7 @@ def evaluate_model(
     *,
     pilots_k: float,
     core_mask: np.ndarray | None = None,
+    bench_fn: Callable[[], Any] | None = None,
     device: str = "cpu",
     n_params: int = 0,
     train_time_s: float = 0.0,
@@ -123,12 +127,21 @@ def evaluate_model(
 ) -> dict[str, Any]:
     """Run one model through the unified (Z1, Z2, Z3, Z4) benchmark protocol.
 
-    ``predict_fn()`` must return a dict with either ``'chosen'`` (and optional ``'top3'``)
-    or ``'achieved_gain_db'`` aligned to ``gain_db``.
+    ``predict_fn()`` is executed once first for clean Z1 quality scoring (so warmup/repeats
+    never corrupt stateful or randomized predictions). Pass a separate ``bench_fn`` when
+    timing needs an isolated or reset state.
     """
     n_users = len(best)
-    pred, latency_us, peak_vram_mb = measure_inference(
-        predict_fn, n_users=n_users, device=device, n_warmup=n_warmup, n_repeats=n_repeats
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError(f"Device '{device}' requested, but torch.cuda.is_available() is False.")
+
+    pred = predict_fn()
+    latency_us, peak_vram_mb = measure_inference(
+        bench_fn if bench_fn is not None else predict_fn,
+        n_users=n_users,
+        device=device,
+        n_warmup=n_warmup,
+        n_repeats=n_repeats,
     )
 
     chosen = pred.get("chosen")

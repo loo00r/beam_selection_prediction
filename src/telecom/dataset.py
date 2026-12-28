@@ -17,7 +17,7 @@ N_BEAMS = 64
 
 @dataclass(frozen=True)
 class BenchmarkData:
-    """Unified O1_28 (TX_3 -> RX_1, ULA 32x1 -> 64 DFT) arrays and leak-free splits."""
+    """Unified O1_28 (TX_3 -> RX_1, ULA 32x1 -> 64 DFT) arrays, spatial split, and core mask."""
 
     pos: np.ndarray           # (N, 2) float32
     bs_pos: np.ndarray        # (2,) float32
@@ -30,7 +30,7 @@ class BenchmarkData:
     train_mask: np.ndarray    # (N,) bool
     cal_mask: np.ndarray      # (N,) bool
     test_mask: np.ndarray     # (N,) bool
-    test_core_mask: np.ndarray  # (N,) bool: test users with dist_to_train >= core_dist_m
+    test_core_mask: np.ndarray  # (N,) bool: test users with dist to (train | cal) >= core_dist_m
     delta_train: float        # max |h| computed strictly on train_mask
 
 
@@ -78,9 +78,10 @@ def load_benchmark_data(
     cal_mask = split == "cal"
     test_mask = split == "test"
 
-    d_te_tr, _ = cKDTree(pos[train_mask]).query(pos[test_mask], k=1)
+    seen_mask = train_mask | cal_mask
+    d_te_seen, _ = cKDTree(pos[seen_mask]).query(pos[test_mask], k=1)
     test_core_mask = np.zeros(len(pos), dtype=bool)
-    test_core_mask[test_mask] = d_te_tr >= core_dist_m
+    test_core_mask[test_mask] = d_te_seen >= core_dist_m
 
     delta_train = float(np.max(np.abs(raw["h"][train_mask])))
     return BenchmarkData(
