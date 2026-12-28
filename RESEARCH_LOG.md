@@ -161,7 +161,7 @@
 
 ---
 
-## Етап 2. Єдиний бенчмарк-оцінювач (`IN PROGRESS` — очікує підтвердження)
+## Етап 2. Єдиний бенчмарк-оцінювач (`DONE`)
 
 ### 2.1. Модулі, editable-пакет і єдиний протокол $(Z_1, Z_2, Z_3, Z_4)$
 - **Локальний пакет у `.venv`:** додано `[build-system]` у [pyproject.toml](pyproject.toml) і встановлено `telecom` у режимі editable (`.venv/bin/pip install --no-deps --no-build-isolation -e .`) — імпорт `from telecom import ...` працює напряму без `PYTHONPATH=src`.
