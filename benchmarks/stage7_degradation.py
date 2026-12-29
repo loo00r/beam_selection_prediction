@@ -1,17 +1,18 @@
-"""Reproducible Stage 7A (Level B): Shared Zero-Shot Degradation & Distribution-Shift Matrix.
+"""Reproducible Stage 7A (Level B): Shared Cross-Condition Degradation & Distribution-Shift Matrix.
 
 Evaluates all 4 paradigms (Classes A, B, C, D) trained ONCE on O1_28 (TX_3 -> RX_1, 20 dB)
-ZERO-SHOT (without retraining) across 6 matched physical regimes at local SNR = 20 dB:
-  0. Clean_TX3_RX1   — baseline reference (O1_28 TX_3 -> RX_1 test split)
-  1. Phase_15deg     — RF hardware phase mismatch Delta_phi ~ N(0, 15^2 deg), 5-board mean
-  2. Phase_30deg     — severe RF hardware phase mismatch Delta_phi ~ N(0, 30^2 deg), 5-board mean
-  3. CrossBS_TX2     — unseen BS on opposite street side (O1_28 TX_2 -> RX_1, full street)
+ZERO-SHOT (without retraining) across 6 matched physical regimes at domain-median SNR = 20 dB:
+  0. Clean_TX3_RX1   — baseline reference (exact Stage 3-5 seeds for 1-to-1 Table 2/4 parity)
+  1. Phase_15deg     — Gaussian RF phase mismatch Delta_phi ~ N(0, 15^2 deg), 20 zero-shot boards
+  2. Phase_30deg     — Gaussian RF phase mismatch Delta_phi ~ N(0, 30^2 deg), 20 zero-shot boards
+  3. CrossBS_TX2     — unseen BS on opposite street side (O1_28 TX_2 -> RX_1, stride-4 sample)
   4. NLoS_RX2_RX3    — strictly NLoS cross-street users (O1_28 TX_3 -> RX_2+RX_3, E-W traj)
   5. CrossFreq_O1_60 — unseen 60 GHz frequency (O1_60 TX_3 -> RX_1, tile-disjoint test split)
 
 Also logs:
   - Receiver AGC vs un-AGC'd comparison for absolute-power DLCB/DLGF under CrossBS/NLoS/O1_60
-  - Hardware-adapted SAC (K=12, trained directly on impaired array) vs zero-shot on Phase 15/30 deg
+  - Phase-impairment-adapted SAC (K=12, not zero-shot) trained across ALL 5 boards (seeds 10..14)
+  - Per-board std (within_1db_std, mean_loss_db_std) and n_boards in the output CSV
   - Saved Class B model checkpoints (DLCB/DLGF/RFF/LSTM) for unified Stage 7B N=1 profiling
 
 Run from repo root:
@@ -68,7 +69,8 @@ OUT_CLASS_B_CKPT = RES_DIR / "stage7_class_b_models.pt"
 
 SEQ_LEN = 8
 PRED_LEN = 4
-PHASE_SEEDS = (10, 11, 12, 13, 14)  # 5 fixed hardware boards for low-variance phase stats
+PHASE_SEEDS_ZS = tuple(range(10, 30))   # 20 independent RF boards for low-SE zero-shot phase stats
+PHASE_SEEDS_SAC = (10, 11, 12, 13, 14)  # 5 RF boards for full multi-board phase-adapted SAC stats
 
 
 def _clear_cuda() -> None:
@@ -87,6 +89,10 @@ def _make_row(
     n_eval: int,
     z1: dict[str, float],
     note: str = "",
+    *,
+    n_boards: int = 1,
+    within_1db_std: float = float("nan"),
+    mean_loss_db_std: float = float("nan"),
 ) -> dict[str, object]:
     return {
         "condition": condition,
@@ -95,22 +101,27 @@ def _make_row(
         "pilots_k": float(pilots_k),
         "regime": regime,
         "n_eval": int(n_eval),
+        "n_boards": int(n_boards),
         "top1_acc": float(z1["top1_acc"]),
         "within_1db": float(z1["within_1db"]),
+        "within_1db_std": float(within_1db_std),
         "mean_loss_db": float(z1["mean_loss_db"]),
+        "mean_loss_db_std": float(mean_loss_db_std),
         "p90_loss_db": float(z1["p90_loss_db"]),
         "mean_gain_db": float(z1["mean_gain_db"]),
         "note": note,
     }
 
 
-def _avg_z1(z1_list: list[dict[str, float]]) -> dict[str, float]:
+def _agg_z1(z1_list: list[dict[str, float]]) -> tuple[dict[str, float], float, float]:
     keys = ("top1_acc", "top3_acc", "within_1db", "mean_loss_db", "p90_loss_db", "mean_gain_db")
     out: dict[str, float] = {}
     for k in keys:
         vals = [d[k] for d in z1_list]
         out[k] = float("nan") if all(np.isnan(v) for v in vals) else float(np.nanmean(vals))
-    return out
+    w_std = float(np.std([d["within_1db"] for d in z1_list], ddof=1)) if len(z1_list) > 1 else float("nan")
+    l_std = float(np.std([d["mean_loss_db"] for d in z1_list], ddof=1)) if len(z1_list) > 1 else float("nan")
+    return out, w_std, l_std
 
 
 def _eval_spatial_suite(
@@ -152,21 +163,21 @@ def _eval_spatial_suite(
 
     results: list[tuple[str, str, float, str, dict[str, float], str]] = []
 
-    # --- Class A ---
+    # --- Class A (exact Stage 3 seed=0 at baseline; offset per board when seed>0) ---
     p_exh = noisy_exhaustive_search(h_obs, w64, noise_var, rng=np.random.default_rng(seed))
     results.append(("Exhaustive DFT-64", "Class-A", 64, "zero-shot", _score_discrete(p_exh["chosen"]), ""))
 
-    p_bmw = hierarchical_search(h_obs, bmw_tree, noise_var, rng=np.random.default_rng(seed + 1))
+    p_bmw = hierarchical_search(h_obs, bmw_tree, noise_var, rng=np.random.default_rng(seed))
     results.append(("BMW-SS Hier (K=12)", "Class-A", 12, "zero-shot", _score_discrete(p_bmw["chosen"]), ""))
 
-    p_c9 = greedy_crs_search(h_obs, w64, crs9, noise_var, rng=np.random.default_rng(seed + 2))
+    p_c9 = greedy_crs_search(h_obs, w64, crs9, noise_var, rng=np.random.default_rng(seed))
     results.append(("Greedy CRS (K=9)", "Class-A", 9, "zero-shot", _score_discrete(p_c9["chosen"]), ""))
 
-    p_c26 = greedy_crs_search(h_obs, w64, crs26, noise_var, rng=np.random.default_rng(seed + 3))
+    p_c26 = greedy_crs_search(h_obs, w64, crs26, noise_var, rng=np.random.default_rng(seed))
     results.append(("Greedy CRS (K=26)", "Class-A", 26, "zero-shot", _score_discrete(p_c26["chosen"]), ""))
 
-    # --- Class B (spatial probes) ---
-    p8 = measure_pilots(h_obs, w64[PROBES_8], noise_var=noise_var, rng=np.random.default_rng(seed + 4))
+    # --- Class B (spatial probes; exact Stage 4 seed=0 at baseline) ---
+    p8 = measure_pilots(h_obs, w64[PROBES_8], noise_var=noise_var, rng=np.random.default_rng(seed))
     x_rff = probe_features(p8)
     p_rff = predict_rff_topk(rff_lin, x_rff)
     results.append(("RFF-Linear (K=8)", "Class-B", 8, "zero-shot", _score_discrete(p_rff["chosen"]), "rel-dB AGC-inv"))
@@ -176,11 +187,11 @@ def _eval_spatial_suite(
     nv_agc = float(noise_var) * (agc_scale**2)
     h_agc_gpu = torch.from_numpy(np.divide(h_agc, np.float32(dlcb12.delta_train))).cuda()
 
-    p_dlcb = predict_dlcb_cuda(dlcb12, h_agc_gpu, nv_agc, seed=seed + 5)
+    p_dlcb = predict_dlcb_cuda(dlcb12, h_agc_gpu, nv_agc, seed=seed)
     results.append(("DLCB (K=12)", "Class-B", 12, "zero-shot", _score_discrete(p_dlcb["chosen"]), "with AGC" if agc_scale != 1.0 else ""))
 
     # DLGF returns analog beam w_pred -> measure physical gain on h_phys!
-    gen_g = torch.Generator(device="cuda").manual_seed(seed + 6)
+    gen_g = torch.Generator(device="cuda").manual_seed(seed)
     with torch.no_grad():
         w_dlgf = dlgf12.model(h_agc_gpu, nv_agc / (dlgf12.delta_train**2), generator=gen_g).cpu().numpy()
     ach_dlgf = beam_vectors_to_gain_db(h_phys, w_dlgf)
@@ -190,22 +201,22 @@ def _eval_spatial_suite(
 
     if include_raw_no_agc and abs(agc_scale - 1.0) > 0.05:
         h_raw_gpu = torch.from_numpy(np.divide(h_obs, np.float32(dlcb12.delta_train))).cuda()
-        p_dlcb_raw = predict_dlcb_cuda(dlcb12, h_raw_gpu, noise_var, seed=seed + 5)
+        p_dlcb_raw = predict_dlcb_cuda(dlcb12, h_raw_gpu, noise_var, seed=seed)
         results.append(
             ("DLCB (K=12, no-AGC)", "Class-B", 12, "zero-shot-raw", _score_discrete(p_dlcb_raw["chosen"]), f"raw scale x{1/agc_scale:.2f}")
         )
         del h_raw_gpu
 
-    # --- Class C (online bandits + saved 4-bit RL codebooks) ---
+    # --- Class C (online bandits + saved 4-bit RL codebooks; exact Stage 5 seeds at baseline) ---
     p_prg12 = pr_greedy_bandit(
         h_obs, w64, noise_var, 12,
-        loss="amplitude", allow_repeat=False, pr_dict=pr_dict, rng=np.random.default_rng(seed + 7),
+        loss="amplitude", allow_repeat=False, pr_dict=pr_dict, rng=np.random.default_rng(seed),
     )
     results.append(("PR-Greedy BAI (K=12)", "Class-C", 12, "online-0train", _score_discrete(p_prg12["chosen"]), ""))
 
     p_prg26 = pr_greedy_bandit(
         h_obs, w64, noise_var, 26,
-        loss="amplitude", allow_repeat=False, pr_dict=pr_dict, rng=np.random.default_rng(seed + 8),
+        loss="amplitude", allow_repeat=False, pr_dict=pr_dict, rng=np.random.default_rng(seed),
     )
     results.append(("PR-Greedy BAI (K=26)", "Class-C", 26, "online-0train", _score_discrete(p_prg26["chosen"]), ""))
 
@@ -215,8 +226,8 @@ def _eval_spatial_suite(
         ("sac_k12_fb40", "SAC 4-bit (K=12, fb40)", 12),
     ]:
         cb = rl_cbs[rl_key]
-        # Measure pilots on h_obs, compute physical achieved gain on h_phys
-        pw = measure_pilots(h_obs, cb, noise_var=noise_var, rng=np.random.default_rng(seed + 9))
+        # Measure pilots on h_obs, compute physical achieved gain on h_phys (seed+42 matches Stage 5.2)
+        pw = measure_pilots(h_obs, cb, noise_var=noise_var, rng=np.random.default_rng(seed + 42))
         pick = np.argmax(pw, axis=1)
         ach = beam_vectors_to_gain_db(h_phys, cb[pick])
         z_rl = compute_z1_metrics(gain_ref_db, best_ref, achieved_gain_db=ach)
@@ -295,10 +306,10 @@ def main() -> None:
     assert k9 == 9 and k26 == 26, f"Unexpected CRS sizes: k9={k9}, k26={k26}"
     print(f"Greedy CRS calibrated on O1_28 TX_3: k(delta=0.20)={k9}, k(delta=0.05)={k26}")
 
-    # Fit Class B models ONCE on O1_28 TX_3 train/cal at SNR=20 dB (identical seeds to Stage 4)
+    # Fit Class B models ONCE on O1_28 TX_3 train/cal at SNR=20 dB (exact Stage 4 seeds: 42/43)
     print("Training Class B source models once on O1_28 TX_3 (20 dB)...")
-    p8_tr = measure_pilots(ds.h[ds.train_mask], w64[PROBES_8], nv20_src, rng=np.random.default_rng(100))
-    p8_ca = measure_pilots(ds.h[ds.cal_mask], w64[PROBES_8], nv20_src, rng=np.random.default_rng(101))
+    p8_tr = measure_pilots(ds.h[ds.train_mask], w64[PROBES_8], nv20_src, rng=np.random.default_rng(42))
+    p8_ca = measure_pilots(ds.h[ds.cal_mask], w64[PROBES_8], nv20_src, rng=np.random.default_rng(43))
     rff_lin = fit_rff_classifier(
         probe_features(p8_tr), ds.best[ds.train_mask],
         probe_features(p8_ca), ds.best[ds.cal_mask],
@@ -377,14 +388,14 @@ def main() -> None:
     )
 
     # =========================================================================
-    # 1 & 2. Hardware RF Phase Impairment (sigma = 15 deg and 30 deg, 5 boards)
+    # 1 & 2. Hardware RF Phase Impairment (sigma = 15 & 30 deg: 20 ZS / 5 SAC boards)
     # =========================================================================
     for sigma_deg, cond_name in [(15.0, "Phase_15deg"), (30.0, "Phase_30deg")]:
-        print(f"\n[Phase] {cond_name} (sigma={sigma_deg:.0f} deg, 5 RF boards)...")
+        print(f"\n[Phase] {cond_name} (sigma={sigma_deg:.0f} deg, {len(PHASE_SEEDS_ZS)} zero-shot RF boards)...")
         per_model_z1: dict[tuple[str, str, float, str, str], list[dict[str, float]]] = {}
         per_model_n: dict[tuple[str, str, float, str, str], int] = {}
 
-        for b_idx, p_seed in enumerate(PHASE_SEEDS):
+        for b_idx, p_seed in enumerate(PHASE_SEEDS_ZS):
             h_full_imp = apply_phase_impairment(ds.h, sigma_deg, np.random.default_rng(p_seed))
             g_full_imp = compute_beam_gains(h_full_imp, w64).gain_db
             h_te_imp = h_full_imp[ds.test_mask]
@@ -424,28 +435,48 @@ def main() -> None:
                 per_model_n[key] = int(r["n_eval"])
 
         for (m, p, k, reg, note), zlist in per_model_z1.items():
-            all_rows.append(_make_row(cond_name, m, p, k, reg, per_model_n[(m, p, k, reg, note)], _avg_z1(zlist), note))
+            z_mean, w_std, l_std = _agg_z1(zlist)
+            all_rows.append(
+                _make_row(
+                    cond_name, m, p, k, reg, per_model_n[(m, p, k, reg, note)], z_mean, note,
+                    n_boards=len(zlist), within_1db_std=w_std, mean_loss_db_std=l_std,
+                )
+            )
 
-        # Hardware-adapted SAC (K=12): RSSI-only RL trained directly on impaired board (seed=10)
-        # Tests Zhang et al. 2021 / arXiv:2603.19930 claim that model-free RL compensates unknown phase error
-        h_board0 = apply_phase_impairment(ds.h, sigma_deg, np.random.default_rng(PHASE_SEEDS[0]))
-        cl_imp = cluster_users_by_rssi(h_board0[ds.train_mask], n_clusters=12, seed=0)
-        sac_imp = train_rl_codebook(
-            h_board0[ds.train_mask], cl_imp, algo="sac", n_bits=4,
-            n_steps=1800, fb_noise_std=0.0, seed=0, device="cuda",
-        )
-        pred_imp = predict_rl_codebook(
-            h_board0[ds.test_mask], sac_imp.codebook, nv20_src, rng=np.random.default_rng(42)
-        )
-        z_sac_imp = compute_z1_metrics(g_te, b_te, achieved_gain_db=pred_imp["achieved_gain_db"])
+        # Phase-impairment-adapted SAC (K=12; not zero-shot): trained on ALL 5 boards (seeds 10..14)
+        print(f"  [Phase] Training Phase-impairment-adapted SAC (K=12) across {len(PHASE_SEEDS_SAC)} boards...")
+        sac_zlist: list[dict[str, float]] = []
+        sac_convs: list[float] = []
+        for b_i, p_seed in enumerate(PHASE_SEEDS_SAC):
+            h_board = apply_phase_impairment(ds.h, sigma_deg, np.random.default_rng(p_seed))
+            cl_imp = cluster_users_by_rssi(h_board[ds.train_mask], n_clusters=12, seed=0)
+            sac_imp = train_rl_codebook(
+                h_board[ds.train_mask], cl_imp, algo="sac", n_bits=4,
+                n_steps=1800, fb_noise_std=0.0, seed=0, device="cuda",
+            )
+            pred_imp = predict_rl_codebook(
+                h_board[ds.test_mask], sac_imp.codebook, nv20_src, rng=np.random.default_rng(42 + b_i * 20)
+            )
+            z_b = compute_z1_metrics(g_te, b_te, achieved_gain_db=pred_imp["achieved_gain_db"])
+            sac_zlist.append(z_b)
+            conv_pct = float(sac_imp.cluster_gains_true.mean() / sac_imp.oracle_cluster_gains.mean() * 100.0)
+            sac_convs.append(conv_pct)
+            print(
+                f"    board seed={p_seed}: w1db={z_b['within_1db']*100:.1f}%, "
+                f"loss={z_b['mean_loss_db']:.2f} dB (conv={conv_pct:.1f}%)"
+            )
+            del sac_imp
+            _clear_cuda()
+
+        z_sac_mean, sac_w_std, sac_l_std = _agg_z1(sac_zlist)
         all_rows.append(
             _make_row(
                 cond_name, "SAC 4-bit (K=12, hw-adapted)", "Class-C", 12, "hw-adapted",
-                len(h_te), z_sac_imp, f"trained on impaired board (conv={sac_imp.cluster_gains_true.mean()/sac_imp.oracle_cluster_gains.mean()*100:.1f}%)",
+                len(h_te), z_sac_mean,
+                f"trained on {len(PHASE_SEEDS_SAC)} impaired boards (mean conv={np.mean(sac_convs):.1f}%)",
+                n_boards=len(PHASE_SEEDS_SAC), within_1db_std=sac_w_std, mean_loss_db_std=sac_l_std,
             )
         )
-        del sac_imp
-        _clear_cuda()
 
     # =========================================================================
     # 3. Cross-BS Shift: O1_28 TX_2 -> RX_1 (opposite side of street, full street)

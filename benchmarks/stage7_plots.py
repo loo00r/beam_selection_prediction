@@ -150,16 +150,21 @@ def plot_degradation(df: pd.DataFrame) -> None:
     cols = [r[2] for r in spot_rows]
     labels = [r[0] for r in spot_rows]
 
-    ax_bar.barh(y_pos, vals, color=cols, alpha=0.88, height=0.72, edgecolor="#111111", lw=0.4)
-    for y, v in zip(y_pos, vals, strict=True):
-        ax_bar.text(v + 1.2, y, f"{v:.1f}%", va="center", ha="left", fontsize=7.9, fontweight="bold")
-
+    ax_bar.barh(y_pos, vals, color=cols, alpha=0.88, height=0.72, edgecolor="#111111", lw=0.4, zorder=3)
     genie_30 = float(piv.loc["Genie DFT-64 (impaired)", "Phase_30deg"])
-    ax_bar.plot([genie_30, genie_30], [-0.5, 3.5], color="#000000", ls="--", lw=1.5)
+    ax_bar.plot([genie_30, genie_30], [-0.5, 3.5], color="#000000", ls="--", lw=1.5, zorder=4)
+    for y, v in zip(y_pos, vals, strict=True):
+        near_line = y <= 3 and abs(v - genie_30) < 10.0
+        ax_bar.text(
+            v + 1.2, y, f"{v:.1f}%", va="center", ha="left", fontsize=7.9, fontweight="bold",
+            zorder=6,
+            bbox={"boxstyle": "square,pad=0.06", "fc": "white", "ec": "none", "alpha": 0.85} if near_line else None,
+        )
+
     ax_bar.text(
-        genie_30 + 3.0, 2.85, f"Genie DFT σ_φ=30° ({genie_30:.1f}%)",
-        fontsize=7.2, color="#111111",
-        bbox={"boxstyle": "round,pad=0.18", "fc": "white", "ec": "#888888", "alpha": 0.92},
+        genie_30 + 3.0, 2.95, f"Genie DFT σ_φ=30° ({genie_30:.1f}%)",
+        fontsize=7.2, color="#111111", zorder=6,
+        bbox={"boxstyle": "round,pad=0.18", "fc": "white", "ec": "#888888", "alpha": 0.94},
     )
 
     for sep in (3.5, 11.5):
@@ -178,7 +183,7 @@ def plot_degradation(df: pd.DataFrame) -> None:
     )
     fig.text(
         0.5, 0.007,
-        "*Phase-impairment-adapted SAC (not zero-shot) is trained with scalar RSSI directly on the impaired array (Δφ ~ N(0, σ_φ²); Zhang 2021; Nechi et al., arXiv:2603.19930). All other rows are strictly zero-shot.",
+        "*Phase-impairment-adapted SAC (not zero-shot) is trained with scalar RSSI on 5 impaired boards (Δφ ~ N(0, σ_φ²); seeds 10–14). Zero-shot phase columns average 20 boards (seeds 10–29).",
         ha="center", fontsize=7.9, style="italic", color="#444444",
     )
     fig.tight_layout(rect=(0.0, 0.025, 1.0, 0.96))
